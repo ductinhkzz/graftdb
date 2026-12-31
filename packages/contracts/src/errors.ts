@@ -39,10 +39,51 @@ export interface CancelledError {
   readonly message: string;
 }
 
+export interface RowCapExceededError {
+  readonly code: 'ROW_CAP_EXCEEDED';
+  readonly message: string;
+  readonly table: TableId;
+  readonly limit: number;
+  readonly discovered: number;
+}
+
+export interface ConfigIoError {
+  readonly code: 'CONFIG_IO';
+  readonly message: string;
+}
+
+export interface ExportError {
+  readonly code: 'EXPORT_ERROR';
+  readonly message: string;
+}
+
+export interface TargetUnsafeError {
+  readonly code: 'TARGET_UNSAFE';
+  readonly message: string;
+}
+
+export interface FilterInvalidError {
+  readonly code: 'FILTER_INVALID';
+  readonly message: string;
+  readonly table: TableId;
+  readonly column: string;
+}
+
+export interface ReferentialIntegrityError {
+  readonly code: 'REFERENTIAL_INTEGRITY';
+  readonly message: string;
+}
+
 export type GraftError =
   | ConfigValidationError
   | CycleUnbreakableError
   | DatabaseConnectionError
   | IntrospectionError
   | MissingPrimaryKeyError
-  | CancelledError;
+  | CancelledError
+  | RowCapExceededError
+  | ConfigIoError
+  | ExportError
+  | TargetUnsafeError
+  | FilterInvalidError
+  | ReferentialIntegrityError;

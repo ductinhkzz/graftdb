@@ -23,7 +23,7 @@ export type CellValue =
   | bigint
   | string
   | Uint8Array
-  | { readonly __json: unknown };
+  | { readonly json: unknown };
 
 export type RowRecord = Readonly<Record<string, CellValue>>;
 

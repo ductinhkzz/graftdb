@@ -51,14 +51,34 @@ export type {
 
 export type {
   CancelledError,
+  ConfigIoError,
   ConfigIssue,
   ConfigValidationError,
   CycleUnbreakableError,
   DatabaseConnectionError,
+  ExportError,
+  FilterInvalidError,
   GraftError,
   IntrospectionError,
   MissingPrimaryKeyError,
+  ReferentialIntegrityError,
+  RowCapExceededError,
+  TargetUnsafeError,
 } from './errors.js';
+
+export type {
+  BoundedChildQuery,
+  DeferredUpdateRecord,
+  ExportFormat,
+  ExportManifest,
+  OrderBySpec,
+  PiiTransformerId,
+  PullCaps,
+  PullProgressEvent,
+  PullSummary,
+  SeedKeyQuery,
+  TupleKeyLookupQuery,
+} from './pull.js';
 
 export type {
   CycleResolutionStrategy,
