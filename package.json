@@ -11,11 +11,13 @@
     "lint": "oxlint --deny-warnings packages apps",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
+    "knip": "knip",
     "test": "vitest run",
-    "check": "pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test"
+    "check": "pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run knip && pnpm run test"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "knip": "^6.59.0",
     "oxfmt": "^0.85.0",
     "oxlint": "^1.100.0",
     "typescript": "^7.1.2",
