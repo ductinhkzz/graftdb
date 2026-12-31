@@ -18,7 +18,7 @@ Always import sibling packages through their public package entrypoint (`@graftd
 
 Requires Node.js >= 22.5.0 and pnpm.
 
-- `pnpm build` — Compile all workspace packages (`tsc -b`) and build `@graftdb/studio` via Vite into `apps/cli/dist/studio`.
+- `pnpm build` — Compile all workspace packages (`tsc -b`) and build `@graftdb/studio` via Vite into `apps/cli/dist/studio-ui`.
 - `pnpm typecheck` — Strict type verification with zero emit.
 - `pnpm lint` — Static analysis (`oxlint --deny-warnings`).
 - `pnpm format` / `pnpm format:check` — Code formatting (`oxfmt`).

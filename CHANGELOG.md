@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-31
+
+### Added
+
+- **Contracts (`@graftdb/contracts`):** Branded IDs, canonical Schema IR, Zod-validated `graftdb.yaml` schema (env var references only), recursive `FilterExpr` AST, `Result<T, E>`, discriminated error unions, and inspect/pull/verify/Studio DTOs.
+- **Pure Engine (`@graftdb/core`):** Zero-I/O graph builder, iterative Tarjan SCC, Binary MinHeap Kahn topological sort, two-phase cycle breaker (`MATCH SIMPLE`/`FULL`), DSU FK equivalence classes, heuristic + linear sample PII classifier, two-stage pinned-snapshot subsetter (`Set<EncodedTupleKey>` memory-optimized closure), domain-separated HMAC-SHA256 pseudonymizer (16 transformers + frozen `v1` dictionaries), and artifact verification orchestration.
+- **Adapters (`@graftdb/adapters`):**
+  - Read-only SQLite introspector and snapshot session (`node:sqlite`, zero `node-gyp`).
+  - Read-only PostgreSQL introspector and `REPEATABLE READ READ ONLY` `pg-cursor` snapshot session (`pg_catalog`, `DEFERRABLE` cycles, `setval()` sequence resets, URL credential redaction, loopback safety normalization).
+  - Comment-preserving atomic `saveGraftConfigFile` YAML writer (`0o600`).
+  - `FileBackedDeferredUpdateStore` (`0o600` temp NDJSON spill).
+  - Streaming sinks: deterministic `sql` (SQLite & PostgreSQL), `jsonl` (atomic swap + SHA-256 manifest), `ts-seed` (`prisma` / `drizzle` / `generic`), `direct-sqlite` (inode overwrite guard), and `direct-postgres`.
+  - Verifiers: `SqliteDbVerifier`, `PostgresDbVerifier`, `JsonlArtifactVerifier` (manifest traversal guard), and `SqlDumpVerifier` (64 KB header probe + 50 MiB replay cap).
+- **CLI (`graftdb`):** `inspect`, `pull`, `verify`, and `studio` commands with `node:util` `parseArgs`, streaming SHA-256 digests, and hardened loopback HTTP/SSE Studio server (`127.0.0.1`, 256-bit `#token=` → memory-only `X-GraftDB-Token`, `Host`/`Origin`/`Sec-Fetch-Site` guards, CSP, `1 MiB` body cap, `realpathSync` symlink containment).
+- **Visual Studio (`@graftdb/studio`):** React 19, Tailwind CSS v4, `shadcn v4` (`base-mira` / `@base-ui/react`), and `@xyflow/react` SPA with topological DAG layout, target/cap editor, edge `nullify`/`childLimit` overrides, live side-by-side Raw vs. Pseudonymized preview, comment-preserving YAML dialog, and live SSE pull runner (built into `apps/cli/dist/studio-ui`).
+- **Quality & Launch Readiness:** Strict TypeScript 7 across all 5 workspaces, `oxlint --deny-warnings`, `oxfmt`, `knip` (`includeEntryExports: true`, zero ignore lists), reproducible 500-table / 250k-row scale benchmark (`pnpm run bench`), security regression test suite, Docker PostgreSQL 17 integration harness, and `graftdb.example.yaml`.
+
+### Performance
+
+- Reduced Stage 1 closure peak RSS on 250,000 rows from `295.9 MB` to **`252.7 MB`** by storing compact `Set<EncodedTupleKey>` keys with lazy `decodeTupleKey` batching and immediate per-table release after export (`173,000 rows/s` end-to-end on Apple M1 Pro, identical SHA-256 digest).
