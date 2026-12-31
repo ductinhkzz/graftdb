@@ -32,7 +32,7 @@ export function bootstrapSessionToken(): string | null {
   return null;
 }
 
-export class StudioApiError extends Error {
+class StudioApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,

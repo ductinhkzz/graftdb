@@ -125,7 +125,7 @@ function buildPgTupleMatchClause(
  * Pinned PostgreSQL read-only snapshot session (`REPEATABLE READ READ ONLY`).
  * Streams seed queries through server-side portals via `pg-cursor`.
  */
-export class PostgresReadSnapshotSession implements ReadSnapshotSession {
+class PostgresReadSnapshotSession implements ReadSnapshotSession {
   readonly capabilities: DialectCapabilities = PG_CAPABILITIES;
   private closed = false;
 

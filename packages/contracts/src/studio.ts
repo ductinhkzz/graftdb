@@ -25,7 +25,7 @@ export const StudioPreviewRequestSchema = z.object({
 
 export type StudioPreviewRequest = z.infer<typeof StudioPreviewRequestSchema>;
 
-export interface StudioPreviewRow {
+interface StudioPreviewRow {
   readonly raw: StudioDisplayRow;
   readonly anonymized: StudioDisplayRow;
 }
@@ -55,14 +55,12 @@ export const StudioSaveConfigRequestSchema = z.object({
   config: GraftConfigSchema,
 });
 
-export type StudioSaveConfigRequest = z.infer<typeof StudioSaveConfigRequestSchema>;
-
 export interface StudioSaveConfigResponse {
   readonly saved: true;
   readonly fileName: string;
 }
 
-export const StudioPullFormatSchema = z.enum(['sql', 'jsonl', 'ts-seed', 'direct-sqlite']);
+const StudioPullFormatSchema = z.enum(['sql', 'jsonl', 'ts-seed', 'direct-sqlite']);
 
 export type StudioPullFormat = z.infer<typeof StudioPullFormatSchema>;
 

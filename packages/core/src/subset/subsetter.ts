@@ -58,7 +58,7 @@ export interface ExecutePullDeps {
 }
 
 /** Pure in-memory fallback spill store suitable for unit tests and small pulls. */
-export class InMemoryDeferredUpdateStore implements DeferredUpdateSpillStore {
+class InMemoryDeferredUpdateStore implements DeferredUpdateSpillStore {
   private readonly records: DeferredUpdateRecord[] = [];
 
   get count(): number {

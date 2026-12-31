@@ -5,45 +5,15 @@ export type {
   ExportSink,
   HmacSha256Fn,
   IntrospectOptions,
-  PiiTransformer,
   ReadSnapshotSession,
   SchemaIntrospector,
   SourceDialectAdapter,
-  TransformContext,
 } from './ports/index.js';
 
-export type { DeferredUpdateRecord, ExportManifest } from '@graftdb/contracts';
-
-export {
-  BinaryMinHeap,
-  buildFkEquivalenceClasses,
-  buildSchemaGraph,
-  findStronglyConnectedComponents,
-  planSchema,
-  resolveSccCycle,
-  topologicalSortSccs,
-} from './graph/index.js';
-export type { PlanSchemaOptions, SchemaGraph } from './graph/index.js';
-
-export {
-  DICTIONARY_VERSION,
-  classifySchemaPii,
-  createPseudonymizer,
-  refinePiiWithSamples,
-  tokenizeIdentifier,
-} from './pii/index.js';
-export type { CreatePseudonymizerOptions, Pseudonymizer } from './pii/index.js';
-
-export {
-  InMemoryDeferredUpdateStore,
-  decodeTupleKey,
-  encodeTupleKey,
-  executePull,
-} from './subset/index.js';
-export type { ExecutePullDeps, ExecutePullOptions } from './subset/index.js';
-
+export { planSchema } from './graph/planner.js';
+export { classifySchemaPii, refinePiiWithSamples, tokenizeIdentifier } from './pii/classifier.js';
+export { createPseudonymizer } from './pii/pseudonymizer.js';
+export { decodeTupleKey, encodeTupleKey } from './subset/tuple-key.js';
+export { executePull } from './subset/subsetter.js';
 export { inspectSchema } from './inspect.js';
-export type { InspectSchemaOptions } from './inspect.js';
-
-export { verifyArtifact } from './verify/index.js';
-export type { VerifyArtifactOptions } from './verify/index.js';
+export { verifyArtifact } from './verify/verifier.js';

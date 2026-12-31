@@ -35,7 +35,7 @@ export interface SccGroup {
   readonly internalEdges: readonly ForeignKeyEdge[];
 }
 
-export type CycleResolutionStrategy =
+type CycleResolutionStrategy =
   | 'acyclic'
   | 'two-phase-null-update'
   | 'defer-constraints'
@@ -73,7 +73,7 @@ export interface SchemaPlan {
   readonly warnings: readonly string[];
 }
 
-export interface InspectSummary {
+interface InspectSummary {
   readonly dialect: DialectKind;
   readonly tableCount: number;
   readonly columnCount: number;

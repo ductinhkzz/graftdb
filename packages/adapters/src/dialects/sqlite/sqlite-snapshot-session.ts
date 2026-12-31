@@ -110,7 +110,7 @@ function buildTupleInClause(
  * Pinned read-only SQLite snapshot session shared across Stage 1 and Stage 2.
  * Executes inside an explicit `BEGIN` read transaction rolled back on `close()`.
  */
-export class SqliteReadSnapshotSession implements ReadSnapshotSession {
+class SqliteReadSnapshotSession implements ReadSnapshotSession {
   readonly capabilities: DialectCapabilities = SQLITE_CAPABILITIES;
   private closed = false;
   private inTransaction = true;

@@ -1,6 +1,6 @@
 export type VerifyTargetKind = 'sqlite' | 'postgres' | 'jsonl' | 'sql';
 
-export type VerifyCheckKind =
+type VerifyCheckKind =
   | 'referential-integrity'
   | 'unique-constraints'
   | 'pii-canary'

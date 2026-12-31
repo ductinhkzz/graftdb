@@ -4,7 +4,7 @@ export function quotePgIdentifier(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`;
 }
 
-export function splitPgTableId(tableId: TableId): {
+function splitPgTableId(tableId: TableId): {
   readonly schema: string;
   readonly name: string;
 } {

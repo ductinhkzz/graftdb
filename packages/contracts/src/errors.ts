@@ -1,6 +1,6 @@
 import type { EdgeId, TableId } from './brand.js';
 
-export interface ConfigIssue {
+interface ConfigIssue {
   readonly path: string;
   readonly message: string;
 }
@@ -18,28 +18,28 @@ export interface CycleUnbreakableError {
   readonly blockingEdges: readonly EdgeId[];
 }
 
-export interface DatabaseConnectionError {
+interface DatabaseConnectionError {
   readonly code: 'DB_CONNECTION';
   readonly message: string;
 }
 
-export interface IntrospectionError {
+interface IntrospectionError {
   readonly code: 'INTROSPECTION';
   readonly message: string;
 }
 
-export interface MissingPrimaryKeyError {
+interface MissingPrimaryKeyError {
   readonly code: 'MISSING_PRIMARY_KEY';
   readonly message: string;
   readonly table: TableId;
 }
 
-export interface CancelledError {
+interface CancelledError {
   readonly code: 'CANCELLED';
   readonly message: string;
 }
 
-export interface RowCapExceededError {
+interface RowCapExceededError {
   readonly code: 'ROW_CAP_EXCEEDED';
   readonly message: string;
   readonly table: TableId;
@@ -47,29 +47,29 @@ export interface RowCapExceededError {
   readonly discovered: number;
 }
 
-export interface ConfigIoError {
+interface ConfigIoError {
   readonly code: 'CONFIG_IO';
   readonly message: string;
 }
 
-export interface ExportError {
+interface ExportError {
   readonly code: 'EXPORT_ERROR';
   readonly message: string;
 }
 
-export interface TargetUnsafeError {
+interface TargetUnsafeError {
   readonly code: 'TARGET_UNSAFE';
   readonly message: string;
 }
 
-export interface FilterInvalidError {
+interface FilterInvalidError {
   readonly code: 'FILTER_INVALID';
   readonly message: string;
   readonly table: TableId;
   readonly column: string;
 }
 
-export interface ReferentialIntegrityError {
+interface ReferentialIntegrityError {
   readonly code: 'REFERENTIAL_INTEGRITY';
   readonly message: string;
 }

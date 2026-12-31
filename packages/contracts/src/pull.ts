@@ -22,7 +22,7 @@ export interface PullCaps {
   readonly batchSize: number;
 }
 
-export interface OrderBySpec {
+interface OrderBySpec {
   readonly column: ColumnName;
   readonly direction: 'asc' | 'desc';
 }

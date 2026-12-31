@@ -24,7 +24,7 @@ export interface TableNodeViewData {
   readonly isSelected: boolean;
 }
 
-export interface EdgeViewData {
+interface EdgeViewData {
   readonly id: EdgeId;
   readonly source: TableId;
   readonly target: TableId;
@@ -36,7 +36,7 @@ export interface EdgeViewData {
   readonly childLimit: number | null;
 }
 
-export interface LayoutNode {
+interface LayoutNode {
   readonly id: TableId;
   readonly x: number;
   readonly y: number;
