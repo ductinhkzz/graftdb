@@ -102,3 +102,23 @@ export type {
   SccGroup,
   SchemaPlan,
 } from './inspect.js';
+
+export {
+  StudioPullFormatSchema,
+  StudioPreviewRequestSchema,
+  StudioSaveConfigRequestSchema,
+  StudioStartPullRequestSchema,
+} from './studio.js';
+export type {
+  StudioDisplayCell,
+  StudioDisplayRow,
+  StudioJobEvent,
+  StudioPreviewRequest,
+  StudioPreviewResponse,
+  StudioPreviewRow,
+  StudioPullFormat,
+  StudioSaveConfigRequest,
+  StudioSaveConfigResponse,
+  StudioSchemaResponse,
+  StudioStartPullRequest,
+} from './studio.js';
