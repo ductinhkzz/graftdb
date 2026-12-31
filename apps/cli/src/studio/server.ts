@@ -122,7 +122,7 @@ class PayloadTooLargeError extends Error {
 class InvalidJsonError extends Error {}
 
 function defaultStaticDir(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), '../studio');
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../studio-ui');
 }
 
 function resolveContainedLexical(baseDir: string, relPath: string): string | null {

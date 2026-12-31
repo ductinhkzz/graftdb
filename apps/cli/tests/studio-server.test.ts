@@ -16,7 +16,7 @@ import { SqliteSourceAdapter, loadGraftConfigFile } from '@graftdb/adapters';
 import { startStudioServer, type StudioServerHandle } from '../src/studio/server.js';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));
-const BUILT_STUDIO_DIR = resolve(TEST_DIR, '../dist/studio');
+const BUILT_STUDIO_DIR = resolve(TEST_DIR, '../dist/studio-ui');
 
 interface RawHttpResult {
   readonly status: number;

@@ -12,7 +12,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../cli/dist/studio',
+    outDir: '../cli/dist/studio-ui',
     emptyOutDir: true,
     sourcemap: false,
   },
