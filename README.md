@@ -1,6 +1,8 @@
 # GraftDB
 
-**Local-first Visual Database Subsetter, Deterministic PII Anonymizer & Seed Studio.**
+**Stop downloading 200 GB prod dumps, leaking customer PII, or maintaining brittle `seed.ts` scripts.**
+
+GraftDB pulls **small, referentially intact, deterministically anonymized database subsets** from SQLite or PostgreSQL directly on your machine — breaking circular foreign keys automatically, preserving cross-table joins, generating streaming **Prisma / Drizzle** seeds, and verifying **zero PII leaks** in CI.
 
 [![CI](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml/badge.svg)](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
@@ -8,9 +10,121 @@
 [![TypeScript 7](https://img.shields.io/badge/TypeScript-7.1%20strict-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Knip: Zero Dead Code](https://img.shields.io/badge/knip-zero%20dead%20code-f59e0b.svg)](./knip.json)
 
-GraftDB extracts referentially intact database subsets, detects and pseudonymizes sensitive columns deterministically (preserving cross-table joins and unique constraints), exports reproducible dev/CI seeds (`sql`, `jsonl`, `ts-seed` for Prisma/Drizzle, `direct-sqlite`, `direct-postgres`), and ships a hardened loopback visual Studio — without superuser privileges, cloud uploads, or credential leakage.
+![GraftDB Studio — interactive FK DAG, cyclic edge resolution, and live side-by-side PII preview](./docs/assets/studio-preview.png)
 
-## Architecture
+---
+
+## Why Developers Switch to GraftDB
+
+| Capability                                           | `pg_dump` + manual script | Hand-written `seed.ts` | Cloud DB branching SaaS |           **GraftDB**           |
+| :--------------------------------------------------- | :-----------------------: | :--------------------: | :---------------------: | :-----------------------------: |
+| **100% local-first (zero cloud upload)**             |            Yes            |          Yes           |           No            |             **Yes**             |
+| **No superuser / `DISABLE TRIGGER ALL` needed**      |            No             |          Yes           |         Depends         |             **Yes**             |
+| **Auto-breaks circular FKs (`orgs ↔ users`)**        |            No             |         Manual         |           N/A           | **Yes (2-phase NULL → UPDATE)** |
+| **Deterministic PII preserving FK joins & `UNIQUE`** |        Custom code        |       Fake data        |      Extra config       |   **Yes (DSU + HMAC-SHA256)**   |
+| **Zero-drift Prisma / Drizzle streaming seeds**      |            No             |     Manual (rots)      |           No            |  **Yes (`--format ts-seed`)**   |
+| **Built-in CI leak gate (canary + SHA-256 check)**   |            No             |           No           |          Rare           |   **Yes (`graftdb verify`)**    |
+| **Visual graph + live Raw vs Anonymized preview**    |            No             |           No           |       Web console       |   **Yes (`graftdb studio`)**    |
+
+---
+
+## Real-World Use Cases (Try Them in 5 Seconds)
+
+All three recipes run completely offline using built-in synthetic fixtures — clone, build, and execute right now:
+
+### 1. Reproduce a Production Customer Bug in Seconds (Without PII)
+
+> **Pain:** Tenant #7 hits a billing bug (`status = 'failed'`). You can't dump 20 tenants with real emails and phone numbers to your laptop.
+
+```bash
+pnpm run demo:bug-repro
+```
+
+- **Measured result:** Shrinks a 20-tenant SaaS DB (`1,620 rows / 64.0 KB`) to **only tenant #7's failed orders + full FK closure (`13 rows / 2.3 KB` — 96.4% smaller)** in **9 ms**.
+- Breaks `organizations ↔ users` cycle cleanly (`PRAGMA foreign_key_check = 0 violations`), anonymizes `vip.user31@tenant7.example` → `jacob.robinson.7056d28169@fixture.test`, and passes `0/1 PII canaries`.
+
+### 2. Zero-Maintenance Prisma / Drizzle CI Seeds + Automated Leak Gate
+
+> **Pain:** Hand-written `prisma/seed.ts` scripts break after every migration and create flaky E2E tests.
+
+```bash
+pnpm run demo:ci-seed
+```
+
+- **Measured result:** Generates a streaming `seed.ts` + `data/*.jsonl` + `manifest.json` across two independent runs with **identical SHA-256 (`7025eebfea95069f…`)** — byte-for-byte deterministic CI seeds, zero PII leaks.
+- Wire straight into GitHub Actions to block PII regressions on every PR:
+
+```yaml
+- name: Generate deterministic seed & verify zero PII leaks
+  env:
+    GRAFTDB_SOURCE_URL: ${{ secrets.STAGING_READONLY_URL }}
+    GRAFTDB_SECRET: ${{ secrets.GRAFTDB_SEED_KEY }}
+  run: |
+    npx graftdb pull --db-env GRAFTDB_SOURCE_URL --config ./graftdb.yaml --out ./prisma-seed --format ts-seed --framework prisma
+    npx graftdb verify --kind jsonl --target ./prisma-seed --canary "known.qa@internal.example"
+```
+
+### 3. Give AI Coding Agents a PII-Free Local Database Sandbox
+
+> **Pain:** Letting MCP tools or coding agents query staging/prod risks leaking real customer emails, names, phones, and IPs into prompts.
+
+```bash
+pnpm run demo:ai-sandbox
+```
+
+- **Measured result:** Produces a standalone SQLite sandbox certified safe by `graftdb verify --kind sqlite` (`0` FK violations, `0` duplicate unique keys, **`0/1` PII canaries**).
+
+### 4. Visually Inspect Cycles, Targets & Live PII Rules (`graftdb studio`)
+
+> **Pain:** Editing giant YAML configs blind when debugging a 200-table schema with hidden cycles and PII columns.
+
+```bash
+node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
+```
+
+- Binds strictly to `127.0.0.1`, uses a memory-only 256-bit `#token=` → `X-GraftDB-Token` header (`timingSafeEqual`), renders the topological FK DAG, highlights cyclic SCCs & deferred edges, previews real **Raw vs Anonymized** rows side by side, and saves comment-preserving `graftdb.yaml`.
+
+---
+
+## Measured Benchmark Evidence
+
+Full methodology, scaling curves (`50 → 1,000` tables, `10k → 250k` rows), and reproduction commands in **[BENCHMARKS.md](./BENCHMARKS.md)** (Node `v26.13.0`, Apple M1 Pro, real `postgres:17-alpine` container):
+
+| Evidence Suite                                       | Measured Result                                                                            |
+| :--------------------------------------------------- | :----------------------------------------------------------------------------------------- |
+| **Full 250k dump vs. 5% bug-repro subset**           | **88.3% smaller** (`29.54 MB → 3.46 MB`) · **7.4× faster** (`1,346 ms → 182 ms`)           |
+| **250,000-row SQLite pull + HMAC-SHA256 + SQL dump** | **185,801 rows/s** (`1,346 ms`; standalone peak RSS **252.7 MB**)                          |
+| **Live PostgreSQL 17 (50,000 cyclic-FK rows)**       | **152,316 rows/s** (`328 ms`, `REPEATABLE READ READ ONLY` + `pg-cursor`, **0 canaries**)   |
+| **1,000-table cyclic schema planning + PII scan**    | **8.95 ms** (70 cyclic SCCs, iterative Tarjan + MinHeap Kahn + DSU)                        |
+| **Cross-run determinism (50,000 rows × 2 runs)**     | **IDENTICAL SHA-256** (`4f0cbebf0235aa4dc0528aab6144c31fb380f9765efd1405dd5c7c370a6dfc1d`) |
+
+---
+
+## Quickstart (4 Commands)
+
+Requires **Node.js >= 22.5.0** and **pnpm**.
+
+```bash
+pnpm install && pnpm check
+
+# 1. Inspect SQLite or PostgreSQL (read-only; env vars keep secrets out of shell history)
+export GRAFTDB_SOURCE_URL="postgres://user:pass@localhost:5432/app"
+node apps/cli/dist/cli.js inspect --db-env GRAFTDB_SOURCE_URL --sample
+
+# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres)
+export GRAFTDB_SECRET="replace-with-local-dev-secret"
+node apps/cli/dist/cli.js pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
+
+# 3. Verify RI, unique constraints, PII canaries & SHA-256 determinism
+node apps/cli/dist/cli.js verify --kind sql --target ./seed.sql --canary "real.user@example.test"
+
+# 4. Open local-first Visual Studio (127.0.0.1 only)
+node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
+```
+
+---
+
+## Architecture & Engineering Standards
 
 ```mermaid
 flowchart LR
@@ -27,66 +141,9 @@ flowchart LR
   UI <-->|"Loopback HTTP/SSE + X-GraftDB-Token"| CLI
 ```
 
-- **Pure Hexagonal Core (`@graftdb/core`):** Zero I/O, zero database drivers, zero `node:*` imports.
-- **SQLite + PostgreSQL:** Native `node:sqlite` (zero `node-gyp`) plus `pg` + `pg-cursor` (`REPEATABLE READ READ ONLY` snapshots, `pg_catalog` introspection, `DEFERRABLE` cycles, `setval()` resets, credential redaction).
-- **Zero-Privilege Cycle Breaking:** Iterative **Tarjan's SCC** + **Binary MinHeap Kahn's Topological Sort** detect self-referential and mutually cyclic foreign keys and execute two-phase `NULL`-then-`UPDATE` inserts without disabling FK checks globally.
-- **Deterministic PII Anonymization:** **Disjoint-Set Union (DSU)** propagates canonical `DomainKey`s across FK-linked columns and hashes values with domain-separated **HMAC-SHA256** against frozen `v1` synthetic dictionaries (length-safe `VARCHAR(N)` unique preservation).
-- **Hardened Loopback Studio (`graftdb studio`):** Interactive FK DAG visualizer, target/cap editor, live side-by-side Raw vs. Pseudonymized preview, comment-preserving `graftdb.yaml` saving, and SSE pull runner built with React 19, Tailwind CSS v4, **shadcn v4 (`base-mira` / `@base-ui/react`)**, and `@xyflow/react`.
-- **Zero-Bypass & Zero-Dead-Code Tooling:** Strict TypeScript 7 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`), `oxlint --deny-warnings`, `oxfmt`, and **`knip`** (`includeEntryExports: true`, zero ignore lists).
-
-## Quickstart
-
-Requires **Node.js >= 22.5.0** and **pnpm**.
-
-```bash
-pnpm install
-pnpm check
-
-# 1. Inspect SQLite or PostgreSQL (read-only; use env vars for credentials)
-export GRAFTDB_SOURCE_URL="postgres://user:pass@localhost:5432/app"
-node apps/cli/dist/cli.js inspect --db-env GRAFTDB_SOURCE_URL --sample
-
-# 2. Pull a referentially intact, deterministically anonymized subset
-export GRAFTDB_SECRET="replace-with-local-dev-secret"
-node apps/cli/dist/cli.js pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
-node apps/cli/dist/cli.js pull --db-env GRAFTDB_SOURCE_URL --out ./prisma-seed --format ts-seed --framework prisma --config ./graftdb.example.yaml
-
-# 3. Verify referential integrity, unique constraints, PII canaries & SHA-256 determinism
-node apps/cli/dist/cli.js verify --kind sql --target ./seed.sql --canary "real.user@example.test" --expected-sha256 <hex>
-
-# 4. Launch the local-first Visual Studio (bound strictly to 127.0.0.1)
-node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
-```
-
-## Benchmarks
-
-Reproducible locally via `pnpm run bench` (`apps/cli/scripts/benchmark.mjs`, fails if 250k-row peak RSS >= 256 MB or throughput < 10,000 rows/s).
-
-Measured on **Node.js v26.13.0 · darwin-arm64 · Apple M1 Pro (10 cores)**:
-
-| Suite                     | Workload                                                                                                     | Result                                                                             |
-| :------------------------ | :----------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- |
-| **Schema Planning & PII** | 500 tables, 35 cyclic SCCs, 195 PII findings                                                                 | **8.46 ms** (35 deferred edges)                                                    |
-| **End-to-End Pull**       | 250,000 rows (`orgs`/`users`/`orders`/`order_items`), cyclic FK + HMAC-SHA256 + streaming SQL dump (29.5 MB) | **1,445 ms** (**173,000 rows/s** · **252.7 MB** peak RSS · 2,000 deferred updates) |
-| **Cross-Run Determinism** | 50,000 rows × 2 independent runs                                                                             | **IDENTICAL** SHA-256 (`4f0cbebf…0a6dfc1d`)                                        |
-
-## Monorepo Layout
-
-```text
-packages/
-  contracts/             # @graftdb/contracts — Schema IR, Zod config, Filter AST, Error/Studio DTOs
-  core/                  # @graftdb/core      — Pure graph engine (Tarjan, Kahn, DSU), subsetter & PII
-  adapters/              # @graftdb/adapters  — SQLite, PostgreSQL, sinks, verifiers, YAML & spill store
-apps/
-  cli/                   # graftdb            — Composition root, CLI commands, Studio server & benchmark
-  studio/                # @graftdb/studio    — React 19 + Tailwind v4 + shadcn v4 (base-mira) SPA
-docs/adr/                # Architecture Decision Records
-docker-compose.test.yml  # Ephemeral loopback PostgreSQL 17 test harness
-graftdb.example.yaml     # Annotated declarative config example (env var refs only)
-knip.json                # Strict zero-dead-code config (includeEntryExports: true)
-```
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md), [SECURITY.md](./SECURITY.md), [CONTRIBUTING.md](./CONTRIBUTING.md), [CHANGELOG.md](./CHANGELOG.md), and [ADR-0001](./docs/adr/0001-core-architecture.md) for system boundaries, threat model, and design trade-offs.
+- **Zero-Bypass Strict Toolchain:** TypeScript 7 (`strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`), `oxlint --deny-warnings`, `oxfmt`, and **`knip`** (`includeEntryExports: true`, zero ignore lists).
+- **Zero UI Runtime Bloat in CLI:** `apps/cli` has zero React/Vite runtime dependencies and serves prebuilt static assets from `apps/cli/dist/studio-ui`.
+- **Monorepo Layout:** `packages/{contracts,core,adapters}`, `apps/{cli,studio}`, `examples/`, `docs/adr/`, `BENCHMARKS.md`, `ARCHITECTURE.md`, `SECURITY.md`, `CHANGELOG.md`, `graftdb.example.yaml`.
 
 ## License
 
