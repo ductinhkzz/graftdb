@@ -8,14 +8,14 @@ GraftDB follows a strict **Clean / Hexagonal** monorepo layout with one-way depe
 
 ## Package Responsibilities
 
-| Package              | Purpose                                                                                                                                                                              | External Runtime Dependencies         |
-| :------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------ |
-| `@graftdb/contracts` | Branded domain IDs, canonical Schema IR, Zod-validated `graftdb.yaml` config, structured Filter AST, `Result<T, E>`, discriminated error unions, and inspect/pull DTOs.              | `zod`                                 |
-| `@graftdb/core`      | Pure domain algorithms and consumer-owned port interfaces (`SchemaIntrospector`, `ReadSnapshotSession`, `ExportSink`, `HmacSha256Fn`). **Zero I/O, zero `node:*`, zero DB drivers.** | None                                  |
-| `@graftdb/adapters`  | Concrete I/O adapters: SQLite introspector & pinned snapshot session (`node:sqlite`), `node:crypto` HMAC-SHA256, `yaml` config loader, disk-spilling deferred store, export sinks.   | `yaml` (`node:sqlite`, `node:crypto`) |
-| `apps/cli`           | Composition root wiring CLI argument parsing (`node:util` `parseArgs`), cancellation (`AbortController`), adapters, and formatted output (`inspect`, `pull`).                        | None                                  |
+| Package              | Purpose                                                                                                                                                                           | External Runtime Dependencies |
+| :------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------- |
+| `@graftdb/contracts` | Branded domain IDs, canonical Schema IR, Zod-validated `graftdb.yaml` config, structured Filter AST, `Result<T, E>`, discriminated error unions, and inspect/pull/verify DTOs.    | `zod`                         |
+| `@graftdb/core`      | Pure domain algorithms and consumer-owned ports (`SchemaIntrospector`, `ReadSnapshotSession`, `ExportSink`, `ArtifactVerifierPort`, `HmacSha256Fn`). **Zero I/O, zero `node:*`.** | None                          |
+| `@graftdb/adapters`  | SQLite (`node:sqlite`) & PostgreSQL (`pg` + `pg-cursor`) adapters, HMAC-SHA256, `yaml` loader, spill store, `sql`/`jsonl`/`ts-seed`/`direct-*` sinks, and artifact verifiers.     | `pg`, `pg-cursor`, `yaml`     |
+| `apps/cli`           | Composition root wiring CLI parsing (`node:util` `parseArgs`), cancellation (`AbortController`), adapters, and formatted output (`inspect`, `pull`, `verify`).                    | None                          |
 
-## Core Graph, Subsetting & PII Pipeline (Slice 2)
+## Core Graph, Subsetting, PII & Verification Pipeline (Slice 3)
 
 1. **Canonical Graph Construction (`O(V log V + E log E)`):** Pre-sorts tables and edges lexicographically so every downstream traversal and plan is identical across runs and platforms.
 2. **Iterative Tarjan's SCC (`O(V + E)`):** Explicit call-frame stack eliminates recursion stack overflows on deep 2,000+ table schemas. Flags both multi-table cycles and self-referential FKs.
