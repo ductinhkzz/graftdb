@@ -1,7 +1,25 @@
 {
   "name": "@graftdb/contracts",
   "version": "0.1.0",
+  "description": "Canonical schema IR, Zod config schemas, Filter AST, and DTOs for GraftDB",
+  "keywords": [
+    "contracts",
+    "database",
+    "graftdb",
+    "schema",
+    "zod"
+  ],
+  "homepage": "https://github.com/ductinhkzz/graftdb#readme",
+  "bugs": {
+    "url": "https://github.com/ductinhkzz/graftdb/issues"
+  },
   "license": "MIT",
+  "author": "Ghost Alpha",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ductinhkzz/graftdb.git",
+    "directory": "packages/contracts"
+  },
   "files": [
     "dist"
   ],
@@ -18,5 +36,8 @@
   },
   "dependencies": {
     "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   }
 }

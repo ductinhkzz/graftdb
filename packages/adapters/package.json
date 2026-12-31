@@ -1,7 +1,25 @@
 {
   "name": "@graftdb/adapters",
   "version": "0.1.0",
+  "description": "SQLite and PostgreSQL introspectors, snapshots, streaming export sinks, and verifiers for GraftDB",
+  "keywords": [
+    "anonymizer",
+    "graftdb",
+    "postgresql",
+    "seed",
+    "sqlite"
+  ],
+  "homepage": "https://github.com/ductinhkzz/graftdb#readme",
+  "bugs": {
+    "url": "https://github.com/ductinhkzz/graftdb/issues"
+  },
   "license": "MIT",
+  "author": "Ghost Alpha",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ductinhkzz/graftdb.git",
+    "directory": "packages/adapters"
+  },
   "files": [
     "dist"
   ],
@@ -26,5 +44,8 @@
   "devDependencies": {
     "@types/pg": "^8.23.1",
     "@types/pg-cursor": "^2.7.2"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   }
 }

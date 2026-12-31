@@ -1,7 +1,30 @@
 {
   "name": "graftdb",
   "version": "0.1.0",
+  "description": "Local-first Visual Database Subsetter, Deterministic PII Anonymizer & Seed Studio",
+  "keywords": [
+    "anonymization",
+    "database",
+    "devtools",
+    "drizzle",
+    "pii",
+    "postgresql",
+    "prisma",
+    "seed",
+    "sqlite",
+    "subsetting"
+  ],
+  "homepage": "https://github.com/ductinhkzz/graftdb#readme",
+  "bugs": {
+    "url": "https://github.com/ductinhkzz/graftdb/issues"
+  },
   "license": "MIT",
+  "author": "Ghost Alpha",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ductinhkzz/graftdb.git",
+    "directory": "apps/cli"
+  },
   "bin": {
     "graftdb": "./dist/cli.js"
   },
@@ -11,11 +34,15 @@
   "type": "module",
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "node scripts/benchmark.mjs"
   },
   "dependencies": {
     "@graftdb/adapters": "workspace:*",
     "@graftdb/contracts": "workspace:*",
     "@graftdb/core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   }
 }

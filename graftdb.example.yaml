@@ -1,0 +1,65 @@
+# GraftDB declarative subsetting & anonymization config.
+# Inline database URIs and secrets are strictly forbidden — reference environment variable names only.
+
+version: 1
+dialect: postgres
+
+# Environment variables read at runtime (export before running `graftdb pull` or `graftdb studio`)
+sourceEnv: GRAFTDB_SOURCE_URL
+targetEnv: GRAFTDB_TARGET_URL
+secretEnv: GRAFTDB_SECRET
+
+# How to handle unbreakable non-nullable cycles: error | defer-constraints | disable-fk-checks
+onUnbreakableCycle: error
+
+# Hard safety bounds preventing runaway graph closure
+caps:
+  maxRowsPerTable: 50000
+  maxTotalRows: 250000
+  maxDepth: 6
+  defaultChildLimit: 25
+
+# Seed root tables (mandatory upward parent closure follows all FKs automatically)
+targets:
+  - mode: sample
+    table: public.orders
+    limit: 500
+    orderBy:
+      - column: id
+        direction: desc
+    where:
+      kind: cmp
+      op: eq
+      column: status
+      value: paid
+  - mode: full
+    table: public.plans
+
+# Optional virtual foreign keys for implicit app-level relationships
+virtualForeignKeys:
+  - fromTable: public.audit_logs
+    fromColumns: [actor_id]
+    toTable: public.users
+    toColumns: [id]
+    nullable: true
+
+# Optional edge overrides (set nullable FKs to NULL to prune noisy subgraphs)
+edges:
+  - edgeId: public.audit_logs.actor_id->public.users.id
+    action: include
+    childLimit: 10
+
+# Explicit deterministic HMAC-SHA256 PII rules (overrides heuristic auto-detection)
+pii:
+  - table: public.users
+    column: email
+    transformer: email
+  - table: public.users
+    column: full_name
+    transformer: full_name
+  - table: public.users
+    column: phone
+    transformer: phone
+  - table: public.users
+    column: ip_address
+    transformer: ip_address

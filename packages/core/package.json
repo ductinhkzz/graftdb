@@ -1,7 +1,25 @@
 {
   "name": "@graftdb/core",
   "version": "0.1.0",
+  "description": "Pure zero-I/O graph planner, cycle breaker, DSU PII pseudonymizer, and subsetting engine for GraftDB",
+  "keywords": [
+    "graftdb",
+    "pii",
+    "subsetting",
+    "tarjan",
+    "topological-sort"
+  ],
+  "homepage": "https://github.com/ductinhkzz/graftdb#readme",
+  "bugs": {
+    "url": "https://github.com/ductinhkzz/graftdb/issues"
+  },
   "license": "MIT",
+  "author": "Ghost Alpha",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ductinhkzz/graftdb.git",
+    "directory": "packages/core"
+  },
   "files": [
     "dist"
   ],
@@ -18,5 +36,8 @@
   },
   "dependencies": {
     "@graftdb/contracts": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.5.0"
   }
 }
