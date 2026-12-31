@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Loader2, LockKeyhole, ShieldAlert } from 'lucide-react';
+import type {
+  GraftConfig,
+  StudioPreviewResponse,
+  StudioSchemaResponse,
+  TableId,
+  TableMeta,
+} from '@graftdb/contracts';
+import { HeaderBar } from '@/components/HeaderBar';
+import { InspectorPanel } from '@/components/InspectorPanel';
+import { PullRunnerDialog } from '@/components/PullRunnerDialog';
+import { SchemaCanvas } from '@/components/SchemaCanvas';
+import { YamlConfigDialog } from '@/components/YamlConfigDialog';
+import { TooltipProvider } from '@/components/ui/tooltip';
+import { bootstrapSessionToken, fetchPreview, fetchSchema } from '@/lib/api';
+import { buildGraphLayout } from '@/lib/graph-layout';
+
+export function App() {
+  const [tokenReady] = useState(() => bootstrapSessionToken() !== null);
+  const [isDark, setIsDark] = useState(true);
+  const [data, setData] = useState<StudioSchemaResponse | null>(null);
+  const [config, setConfig] = useState<GraftConfig | null>(null);
+  const [selectedTableId, setSelectedTableId] = useState<TableId | null>(null);
+  const [loading, setLoading] = useState(tokenReady);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [preview, setPreview] = useState<StudioPreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const [yamlOpen, setYamlOpen] = useState(false);
+  const [pullOpen, setPullOpen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+  }, [isDark]);
+
+  const loadSchema = useCallback(async (refresh: boolean): Promise<void> => {
+    if (refresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
+    setLoadError(null);
+    try {
+      const response = await fetchSchema(refresh);
+      setData(response);
+      setConfig(response.config);
+      setSelectedTableId((current) => {
+        if (current !== null && response.schema.tables.some((t) => t.id === current)) {
+          return current;
+        }
+        return response.schema.tables[0]?.id ?? null;
+      });
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!tokenReady) return;
+    void loadSchema(false);
+  }, [tokenReady, loadSchema]);
+
+  const selectedTable: TableMeta | null = useMemo(() => {
+    if (data === null || selectedTableId === null) return null;
+    return data.schema.tables.find((t) => t.id === selectedTableId) ?? null;
+  }, [data, selectedTableId]);
+
+  const layout = useMemo(() => {
+    if (data === null || config === null) {
+      return { nodes: [], edges: [] };
+    }
+    return buildGraphLayout(
+      data.schema,
+      data.plan,
+      data.piiFindings,
+      config.targets,
+      config.edges ?? [],
+      selectedTableId,
+    );
+  }, [data, config, selectedTableId]);
+
+  const cyclicSccCount = useMemo(() => {
+    if (data === null) return 0;
+    return data.plan.sccs.filter((s) => s.isCyclic).length;
+  }, [data]);
+
+  const handleRunPreview = useCallback(
+    async (table: TableMeta): Promise<void> => {
+      if (config === null) return;
+      setPreviewLoading(true);
+      setPreviewError(null);
+      try {
+        const res = await fetchPreview({
+          table: table.id,
+          limit: 10,
+          piiRules: config.pii ?? [],
+          autoAnonymize: true,
+        });
+        setPreview(res);
+      } catch (err) {
+        setPreviewError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setPreviewLoading(false);
+      }
+    },
+    [config],
+  );
+
+  if (!tokenReady) {
+    return (
+      <div className="flex h-full items-center justify-center bg-background p-6">
+        <div className="flex max-w-md flex-col items-center gap-3 rounded-lg border bg-card p-6 text-center shadow-sm">
+          <LockKeyhole className="size-8 text-amber-500" />
+          <h1 className="text-base font-semibold">Session Token Missing</h1>
+          <p className="text-xs text-muted-foreground">
+            Open the exact URL printed by <code className="font-mono">graftdb studio</code>{' '}
+            including the <code className="font-mono">#token=...</code> fragment. Tokens are held in
+            memory only and never persisted to browser storage.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center bg-background">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" />
+          Introspecting schema...
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError !== null || data === null || config === null) {
+    return (
+      <div className="flex h-full items-center justify-center bg-background p-6">
+        <div className="flex max-w-md flex-col items-center gap-3 rounded-lg border border-destructive/40 bg-card p-6 text-center shadow-sm">
+          <ShieldAlert className="size-8 text-destructive" />
+          <h1 className="text-base font-semibold">Failed to load Studio</h1>
+          <p className="text-xs text-muted-foreground">{loadError ?? 'Unknown error'}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <TooltipProvider delay={200}>
+      <div className="flex h-full flex-col bg-background text-foreground">
+        <HeaderBar
+          dialect={data.dialect}
+          tableCount={data.schema.tables.length}
+          cyclicSccCount={cyclicSccCount}
+          deferredEdgeCount={data.plan.deferredEdges.length}
+          piiCount={data.piiFindings.length}
+          hasSecretEnv={data.hasSecretEnv}
+          secretEnvName={data.secretEnvName}
+          canSaveConfig={data.canSaveConfig}
+          isRefreshing={refreshing}
+          isDark={isDark}
+          onToggleTheme={() => setIsDark((prev) => !prev)}
+          onRefresh={() => void loadSchema(true)}
+          onOpenYaml={() => setYamlOpen(true)}
+          onOpenPull={() => setPullOpen(true)}
+        />
+
+        <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <SchemaCanvas
+            layout={layout}
+            isDark={isDark}
+            onSelectTable={(tableId) => {
+              setSelectedTableId(tableId);
+              setPreviewError(null);
+            }}
+          />
+          <InspectorPanel
+            selectedTable={selectedTable}
+            config={config}
+            plan={data.plan}
+            piiFindings={data.piiFindings}
+            preview={preview}
+            isPreviewLoading={previewLoading}
+            previewError={previewError}
+            onUpdateConfig={(updater) =>
+              setConfig((prev) => (prev === null ? prev : updater(prev)))
+            }
+            onRunPreview={(table) => void handleRunPreview(table)}
+          />
+        </main>
+
+        <YamlConfigDialog
+          open={yamlOpen}
+          onOpenChange={setYamlOpen}
+          config={config}
+          canSaveConfig={data.canSaveConfig}
+          configFileName={data.configFileName}
+          onSaved={() => void loadSchema(true)}
+        />
+
+        <PullRunnerDialog
+          open={pullOpen}
+          onOpenChange={setPullOpen}
+          dialect={data.dialect}
+          config={config}
+          hasSecretEnv={data.hasSecretEnv}
+          secretEnvName={data.secretEnvName}
+        />
+      </div>
+    </TooltipProvider>
+  );
+}
