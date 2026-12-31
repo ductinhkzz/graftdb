@@ -1,0 +1,16 @@
+# Recipe 3: Build a PII-free, referentially intact SQLite sandbox safe for AI coding agents.
+version: 1
+dialect: sqlite
+sourceEnv: GRAFTDB_SOURCE_URL
+secretEnv: GRAFTDB_SECRET
+onUnbreakableCycle: error
+
+caps:
+  maxRowsPerTable: 5000
+  maxTotalRows: 20000
+  maxDepth: 6
+  defaultChildLimit: 10
+
+targets:
+  - mode: full
+    table: main.users

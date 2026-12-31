@@ -1,0 +1,20 @@
+# Recipe 2: Zero-maintenance Prisma seed script with guaranteed cross-run determinism.
+version: 1
+dialect: sqlite
+sourceEnv: GRAFTDB_SOURCE_URL
+secretEnv: GRAFTDB_SECRET
+onUnbreakableCycle: error
+
+caps:
+  maxRowsPerTable: 5000
+  maxTotalRows: 20000
+  maxDepth: 6
+  defaultChildLimit: 10
+
+targets:
+  - mode: sample
+    table: main.orders
+    limit: 15
+    orderBy:
+      - column: id
+        direction: desc

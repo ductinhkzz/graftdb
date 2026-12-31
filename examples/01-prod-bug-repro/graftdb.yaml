@@ -1,0 +1,23 @@
+# Recipe 1: Reproduce a single production customer bug without PII or full DB dumps.
+# Reference environment variable names only — never inline credentials.
+version: 1
+dialect: sqlite
+sourceEnv: GRAFTDB_SOURCE_URL
+secretEnv: GRAFTDB_SECRET
+onUnbreakableCycle: error
+
+caps:
+  maxRowsPerTable: 10000
+  maxTotalRows: 50000
+  maxDepth: 6
+  defaultChildLimit: 10
+
+targets:
+  - mode: sample
+    table: main.orders
+    limit: 50
+    where:
+      kind: cmp
+      column: status
+      op: eq
+      value: failed

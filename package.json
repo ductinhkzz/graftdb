@@ -14,6 +14,9 @@
     "knip": "knip",
     "test": "vitest run",
     "bench": "pnpm run build && pnpm --filter graftdb run bench",
+    "demo:bug-repro": "node examples/01-prod-bug-repro/run.mjs",
+    "demo:ci-seed": "node examples/02-prisma-drizzle-ci-seed/run.mjs",
+    "demo:ai-sandbox": "node examples/03-ai-agent-safe-db/run.mjs",
     "check": "pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run knip && pnpm run test"
   },
   "devDependencies": {
