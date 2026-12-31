@@ -37,6 +37,18 @@ function TableCardNode({ data }: NodeProps<StudioFlowNode>) {
         position={Position.Top}
         className="size-2! border-background! bg-muted-foreground!"
       />
+      <Handle
+        id="cycle-target"
+        type="target"
+        position={Position.Right}
+        className="size-2! border-background! bg-amber-500! opacity-0"
+      />
+      <Handle
+        id="cycle-source"
+        type="source"
+        position={Position.Right}
+        className="size-2! border-background! bg-amber-500! opacity-0"
+      />
       <div className="flex items-start justify-between gap-2 border-b px-2.5 py-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
@@ -125,6 +137,14 @@ export function SchemaCanvas({ layout, isDark, onSelectTable }: SchemaCanvasProp
           id: edge.id,
           source: edge.target,
           target: edge.source,
+          ...(edge.isDeferred
+            ? {
+                type: 'smoothstep',
+                sourceHandle: 'cycle-source',
+                targetHandle: 'cycle-target',
+                pathOptions: { offset: 36 },
+              }
+            : {}),
           label: edge.isNullified ? `${edge.label} (nullify)` : edge.label,
           animated: edge.isDeferred,
           style: {
@@ -139,8 +159,10 @@ export function SchemaCanvas({ layout, isDark, onSelectTable }: SchemaCanvasProp
           },
           labelBgStyle: {
             fill: isDark ? '#18181b' : '#ffffff',
-            fillOpacity: 0.9,
+            fillOpacity: 0.95,
           },
+          labelBgPadding: [4, 2] as [number, number],
+          labelBgBorderRadius: 4,
           markerEnd: {
             type: MarkerType.ArrowClosed,
             color: stroke,
@@ -158,7 +180,7 @@ export function SchemaCanvas({ layout, isDark, onSelectTable }: SchemaCanvasProp
   );
 
   return (
-    <div className="relative h-full w-full flex-1 bg-background">
+    <div className="relative h-full min-h-[380px] w-full flex-1 bg-background">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -167,7 +189,7 @@ export function SchemaCanvas({ layout, isDark, onSelectTable }: SchemaCanvasProp
           onSelectTable(node.id as TableId);
         }}
         fitView
-        fitViewOptions={{ padding: 0.2 }}
+        fitViewOptions={{ padding: 0.28 }}
         minZoom={0.2}
         maxZoom={1.75}
         forceColorMode={isDark ? 'dark' : 'light'}

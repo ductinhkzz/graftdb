@@ -587,7 +587,10 @@ export function InspectorPanel({
                                             <TableCell className="font-mono text-[10px] text-muted-foreground">
                                               #{rowIdx + 1} {col}
                                             </TableCell>
-                                            <TableCell className="max-w-[115px] truncate font-mono text-[10px]">
+                                            <TableCell
+                                              className="max-w-[115px] truncate font-mono text-[10px]"
+                                              title={formatDisplayCell(rawVal)}
+                                            >
                                               {formatDisplayCell(rawVal)}
                                             </TableCell>
                                             <TableCell
@@ -596,6 +599,7 @@ export function InspectorPanel({
                                                 changed &&
                                                   'text-emerald-600 dark:text-emerald-400 font-medium',
                                               )}
+                                              title={formatDisplayCell(anonVal)}
                                             >
                                               {formatDisplayCell(anonVal)}
                                             </TableCell>
