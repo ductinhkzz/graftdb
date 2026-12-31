@@ -1,14 +1,17 @@
 export type {
   AbortSignalLike,
-  DeferredUpdateRecord,
-  ExportManifest,
+  DeferredUpdateSpillStore,
   ExportSink,
   HmacSha256Fn,
   IntrospectOptions,
   PiiTransformer,
+  ReadSnapshotSession,
   SchemaIntrospector,
+  SourceDialectAdapter,
   TransformContext,
 } from './ports/index.js';
+
+export type { DeferredUpdateRecord, ExportManifest } from '@graftdb/contracts';
 
 export {
   BinaryMinHeap,
@@ -21,7 +24,22 @@ export {
 } from './graph/index.js';
 export type { PlanSchemaOptions, SchemaGraph } from './graph/index.js';
 
-export { classifySchemaPii, refinePiiWithSamples, tokenizeIdentifier } from './pii/index.js';
+export {
+  DICTIONARY_VERSION,
+  classifySchemaPii,
+  createPseudonymizer,
+  refinePiiWithSamples,
+  tokenizeIdentifier,
+} from './pii/index.js';
+export type { CreatePseudonymizerOptions, Pseudonymizer } from './pii/index.js';
+
+export {
+  InMemoryDeferredUpdateStore,
+  decodeTupleKey,
+  encodeTupleKey,
+  executePull,
+} from './subset/index.js';
+export type { ExecutePullDeps, ExecutePullOptions } from './subset/index.js';
 
 export { inspectSchema } from './inspect.js';
 export type { InspectSchemaOptions } from './inspect.js';

@@ -1,13 +1,18 @@
 import type {
+  BoundedChildQuery,
   CellValue,
   ColumnName,
+  DeferredUpdateRecord,
   DialectCapabilities,
   DomainKey,
+  ExportManifest,
   GraftError,
   RawSchemaMetadata,
   Result,
   RowRecord,
+  SeedKeyQuery,
   TableId,
+  TupleKeyLookupQuery,
 } from '@graftdb/contracts';
 
 /** Pure runtime-agnostic cancellation token structurally compatible with AbortSignal. */
@@ -38,6 +43,49 @@ export interface SchemaIntrospector {
   close(): Promise<void>;
 }
 
+/**
+ * Pinned read-only snapshot session shared across Stage 1 (key closure) and Stage 2 (streaming export)
+ * so no referenced parent row can disappear between stages.
+ */
+export interface ReadSnapshotSession {
+  readonly capabilities: DialectCapabilities;
+  querySeedKeys(
+    req: SeedKeyQuery,
+    signal: AbortSignalLike,
+  ): AsyncIterable<Result<readonly RowRecord[], GraftError>>;
+  lookupKeysByTuples(
+    req: TupleKeyLookupQuery,
+    signal: AbortSignalLike,
+  ): Promise<Result<readonly RowRecord[], GraftError>>;
+  fetchBoundedChildren(
+    req: BoundedChildQuery,
+    signal: AbortSignalLike,
+  ): Promise<Result<readonly RowRecord[], GraftError>>;
+  streamRowsByPrimaryKeys(
+    table: TableId,
+    pkColumns: readonly ColumnName[],
+    pkChunks: readonly (readonly (readonly CellValue[])[])[],
+    columns: readonly ColumnName[],
+    signal: AbortSignalLike,
+  ): AsyncIterable<Result<readonly RowRecord[], GraftError>>;
+  close(): Promise<void>;
+}
+
+/** Source database adapter providing schema introspection and pinned read-only snapshots. */
+export interface SourceDialectAdapter {
+  readonly introspector: SchemaIntrospector;
+  beginReadSnapshot(signal: AbortSignalLike): Promise<Result<ReadSnapshotSession, GraftError>>;
+  close(): Promise<void>;
+}
+
+/** Bounded store for Phase 2 deferred UPDATE records (spills to disk in adapter layer). */
+export interface DeferredUpdateSpillStore {
+  readonly count: number;
+  append(record: DeferredUpdateRecord): Promise<void>;
+  iterate(): AsyncIterable<DeferredUpdateRecord>;
+  cleanup(): Promise<void>;
+}
+
 export interface TransformContext {
   readonly domainKey: DomainKey;
   readonly table: TableId;
@@ -46,27 +94,13 @@ export interface TransformContext {
   readonly hmacSha256: HmacSha256Fn;
 }
 
-/** Strategy contract for deterministic pseudonymization transformers (Slice 2). */
+/** Strategy contract for deterministic pseudonymization transformers. */
 export interface PiiTransformer {
   readonly id: string;
   transform(input: Exclude<CellValue, null>, ctx: TransformContext): CellValue;
 }
 
-export interface DeferredUpdateRecord {
-  readonly table: TableId;
-  readonly pkColumns: readonly ColumnName[];
-  readonly pkValues: readonly CellValue[];
-  readonly fkUpdates: Readonly<Record<string, CellValue>>;
-}
-
-export interface ExportManifest {
-  readonly totalRows: number;
-  readonly tableRowCounts: Readonly<Record<string, number>>;
-  readonly deferredUpdateCount: number;
-  readonly insertionOrder: readonly TableId[];
-}
-
-/** Pull-based streaming sink contract implemented by export adapters (Slice 2+). */
+/** Pull-based streaming sink contract implemented by export adapters. */
 export interface ExportSink {
   begin(insertionOrder: readonly TableId[], signal: AbortSignalLike): Promise<void>;
   writeTableBatch(

@@ -22,7 +22,7 @@ import { BinaryMinHeap } from './min-heap.js';
  * - MATCH FULL requires every column in the composite FK to be nullable.
  * - MATCH SIMPLE skips FK validation when any column in the composite FK is NULL.
  */
-function getBreakableColumns(
+export function getBreakableColumns(
   edge: ForeignKeyEdge,
   tablesById: ReadonlyMap<TableId, TableMeta>,
 ): readonly ColumnName[] {
