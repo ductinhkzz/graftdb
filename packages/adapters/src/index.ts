@@ -24,7 +24,7 @@ export {
 export type { CompiledPgFilter, SerialColumnRef } from './dialects/postgres/index.js';
 
 export { nodeHmacSha256 } from './crypto/node-hmac.js';
-export { loadGraftConfigFile } from './config/yaml-loader.js';
+export { loadGraftConfigFile, saveGraftConfigFile } from './config/yaml-loader.js';
 export { FileBackedDeferredUpdateStore } from './spill/deferred-update-store.js';
 
 export { SqlDumpSink, formatPgLiteral, formatSqliteLiteral } from './sinks/sql-dump-sink.js';
