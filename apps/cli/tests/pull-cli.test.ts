@@ -1,0 +1,124 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runCli } from '../src/cli.js';
+
+const tempDirs: string[] = [];
+
+function makeFixture(): { dir: string; dbPath: string; configPath: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'graftdb-pull-cli-'));
+  tempDirs.push(dir);
+  const dbPath = join(dir, 'app.sqlite');
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+      INSERT INTO users VALUES (1, 'cli.canary@example.test');
+    `);
+  } finally {
+    db.close();
+  }
+  const configPath = join(dir, 'graftdb.yaml');
+  writeFileSync(
+    configPath,
+    [
+      'version: 1',
+      'dialect: sqlite',
+      'sourceEnv: GRAFTDB_SOURCE_URL',
+      'secretEnv: GRAFTDB_SECRET',
+      'targets:',
+      '  - mode: full',
+      '    table: users',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  return { dir, dbPath, configPath };
+}
+
+function captureIo() {
+  let stdout = '';
+  let stderr = '';
+  return {
+    io: {
+      stdout: (text: string) => {
+        stdout += text;
+      },
+      stderr: (text: string) => {
+        stderr += text;
+      },
+    },
+    getStdout: () => stdout,
+    getStderr: () => stderr,
+  };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('graftdb pull CLI', () => {
+  it('refuses to run when secret env var is missing', async () => {
+    const { dir, dbPath, configPath } = makeFixture();
+    const { io, getStderr } = captureIo();
+    const code = await runCli(
+      ['pull', '--db', dbPath, '--out', join(dir, 'out.sql'), '--config', configPath],
+      new AbortController().signal,
+      io,
+      {},
+    );
+    expect(code).toBe(2);
+    expect(getStderr()).toContain('GRAFTDB_SECRET');
+  });
+
+  it('pulls SQL dump using --config and emits SHA-256 summary', async () => {
+    const { dir, dbPath, configPath } = makeFixture();
+    const outPath = join(dir, 'seed.sql');
+    const { io, getStdout, getStderr } = captureIo();
+    const code = await runCli(
+      [
+        'pull',
+        '--db',
+        dbPath,
+        '--out',
+        outPath,
+        '--format',
+        'sql',
+        '--config',
+        configPath,
+        '--include-ddl',
+        '--json',
+      ],
+      new AbortController().signal,
+      io,
+      { GRAFTDB_SECRET: 'test-only-cli-secret' },
+    );
+
+    expect(code).toBe(0);
+    expect(getStderr()).toBe('');
+    expect(existsSync(outPath)).toBe(true);
+    expect(readFileSync(outPath, 'utf8')).not.toContain('cli.canary@example.test');
+    const summary: unknown = JSON.parse(getStdout());
+    expect(summary).toMatchObject({ format: 'sql', totalRows: 1, anonymizedColumnCount: 1 });
+  });
+
+  it('supports --target shorthand for quick zero-config pulls', async () => {
+    const { dir, dbPath } = makeFixture();
+    const outDir = join(dir, 'jsonl-out');
+    const { io, getStdout } = captureIo();
+    const code = await runCli(
+      ['pull', '--db', dbPath, '--out', outDir, '--format', 'jsonl', '--target', 'users:1'],
+      new AbortController().signal,
+      io,
+      { GRAFTDB_SECRET: 'test-only-cli-secret' },
+    );
+    expect(code).toBe(0);
+    expect(getStdout()).toContain('GraftDB Pull Complete (sqlite -> jsonl)');
+    expect(existsSync(join(outDir, 'manifest.json'))).toBe(true);
+  });
+});
