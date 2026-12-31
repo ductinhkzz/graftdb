@@ -1,0 +1,21 @@
+{
+  "name": "graftdb",
+  "version": "0.1.0",
+  "license": "MIT",
+  "bin": {
+    "graftdb": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@graftdb/adapters": "workspace:*",
+    "@graftdb/contracts": "workspace:*",
+    "@graftdb/core": "workspace:*"
+  }
+}
