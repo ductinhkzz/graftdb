@@ -11,8 +11,10 @@ import type {
   Result,
   RowRecord,
   SeedKeyQuery,
+  SinkBeginOptions,
   TableId,
   TupleKeyLookupQuery,
+  VerifyCheckResult,
 } from '@graftdb/contracts';
 
 /** Pure runtime-agnostic cancellation token structurally compatible with AbortSignal. */
@@ -102,7 +104,11 @@ export interface PiiTransformer {
 
 /** Pull-based streaming sink contract implemented by export adapters. */
 export interface ExportSink {
-  begin(insertionOrder: readonly TableId[], signal: AbortSignalLike): Promise<void>;
+  begin(
+    insertionOrder: readonly TableId[],
+    signal: AbortSignalLike,
+    options?: SinkBeginOptions,
+  ): Promise<void>;
   writeTableBatch(
     table: TableId,
     columns: readonly ColumnName[],
@@ -115,4 +121,18 @@ export interface ExportSink {
   ): Promise<void>;
   finalize(manifest: ExportManifest, signal: AbortSignalLike): Promise<void>;
   abort(reason: unknown): Promise<void>;
+}
+
+/** Consumer-owned port for verifying exported artifacts and target databases. */
+export interface ArtifactVerifierPort {
+  checkReferentialIntegrity(
+    signal: AbortSignalLike,
+  ): Promise<Result<VerifyCheckResult, GraftError>>;
+  checkUniqueConstraints?(signal: AbortSignalLike): Promise<Result<VerifyCheckResult, GraftError>>;
+  scanForCanaries(
+    canaries: readonly string[],
+    signal: AbortSignalLike,
+  ): Promise<Result<VerifyCheckResult, GraftError>>;
+  computeArtifactDigest?(signal: AbortSignalLike): Promise<Result<string, GraftError>>;
+  close(): Promise<void>;
 }

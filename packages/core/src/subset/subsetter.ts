@@ -796,7 +796,11 @@ export async function executePull(
 
     // Stage 2: Canonical topo-ordered streaming export
     sinkStarted = true;
-    await deps.sink.begin(plan.insertionOrder, signal);
+    const beginOptions = {
+      hasDeferrableCycles: plan.resolvedSccs.some((s) => s.strategy === 'defer-constraints'),
+      disableFkChecks: plan.resolvedSccs.some((s) => s.strategy === 'disable-fk-checks'),
+    };
+    await deps.sink.begin(plan.insertionOrder, signal, beginOptions);
 
     const deferredByTable = buildDeferredEdgesByTable(plan);
     const tableRowCounts: Record<string, number> = {};

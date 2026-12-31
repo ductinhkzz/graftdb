@@ -1,5 +1,6 @@
 export type {
   AbortSignalLike,
+  ArtifactVerifierPort,
   DeferredUpdateSpillStore,
   ExportSink,
   HmacSha256Fn,
@@ -43,3 +44,6 @@ export type { ExecutePullDeps, ExecutePullOptions } from './subset/index.js';
 
 export { inspectSchema } from './inspect.js';
 export type { InspectSchemaOptions } from './inspect.js';
+
+export { verifyArtifact } from './verify/index.js';
+export type { VerifyArtifactOptions } from './verify/index.js';
