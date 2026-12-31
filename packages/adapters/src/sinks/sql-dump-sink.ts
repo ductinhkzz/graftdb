@@ -8,15 +8,18 @@ import type {
   DeferredUpdateRecord,
   ExportManifest,
   RowRecord,
+  SinkBeginOptions,
   TableId,
 } from '@graftdb/contracts';
 import type { AbortSignalLike, ExportSink } from '@graftdb/core';
+import { quotePgIdentifier, quotePgTable } from '../dialects/postgres/pg-quote.js';
+import type { SerialColumnRef } from '../dialects/postgres/pg-snapshot-session.js';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 
 const SQLITE_SCHEMA = 'main';
 
-function stripSchemaPrefix(tableId: TableId): string {
+function stripSqliteSchema(tableId: TableId): string {
   const prefix = `${SQLITE_SCHEMA}.`;
   return tableId.startsWith(prefix) ? tableId.slice(prefix.length) : tableId;
 }
@@ -27,7 +30,8 @@ function bytesToHex(bytes: Uint8Array): string {
 
 /**
  * Formats a CellValue as a deterministic SQLite SQL literal.
- * Escapes single quotes by doubling (`''`) and encodes blobs as `X'...'`.
+ * Escapes single quotes by doubling (`''`), encodes embedded NUL bytes via CAST(X'...' AS TEXT),
+ * and encodes blobs as `X'...'`.
  */
 export function formatSqliteLiteral(value: CellValue): string {
   if (value === null) return 'NULL';
@@ -49,6 +53,96 @@ export function formatSqliteLiteral(value: CellValue): string {
   return `'${JSON.stringify(value.json).replaceAll("'", "''")}'`;
 }
 
+/**
+ * Formats a CellValue as a deterministic PostgreSQL SQL literal.
+ */
+export function formatPgLiteral(value: CellValue): string {
+  if (value === null) return 'NULL';
+  if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return 'NULL';
+    return Object.is(value, -0) ? '0' : value.toString();
+  }
+  if (typeof value === 'string') {
+    if (value.includes('\0')) {
+      throw new Error(
+        'PostgreSQL text literals cannot contain embedded NUL (0x00) bytes; apply a pseudonymizer or redact rule before exporting.',
+      );
+    }
+    if (value.includes('\\') || value.includes('\n') || value.includes('\r')) {
+      const escaped = value
+        .replaceAll('\\', '\\\\')
+        .replaceAll("'", "''")
+        .replaceAll('\n', '\\n')
+        .replaceAll('\r', '\\r');
+      return `E'${escaped}'`;
+    }
+    return `'${value.replaceAll("'", "''")}'`;
+  }
+  if (value instanceof Uint8Array) {
+    return `decode('${Buffer.from(value).toString('hex')}', 'hex')`;
+  }
+  const jsonText = JSON.stringify(value.json) ?? 'null';
+  return `'${jsonText.replaceAll("'", "''")}'::jsonb`;
+}
+
+interface SqlDialectFormatter {
+  readonly label: string;
+  readonly quoteTable: (tableId: TableId) => string;
+  readonly quoteColumn: (col: string) => string;
+  readonly formatLiteral: (value: CellValue) => string;
+  readonly preamble: (beginOptions?: SinkBeginOptions) => readonly string[];
+  readonly finalizeStatements: (
+    manifest: ExportManifest,
+    serialColumns: readonly SerialColumnRef[],
+  ) => readonly string[];
+}
+
+const SQL_FORMATTERS: Record<'sqlite' | 'postgres', SqlDialectFormatter> = {
+  sqlite: {
+    label: 'SQLite',
+    quoteTable: (t) => quoteSqliteIdentifier(stripSqliteSchema(t)),
+    quoteColumn: quoteSqliteIdentifier,
+    formatLiteral: formatSqliteLiteral,
+    preamble: (opts) => [
+      '-- GraftDB deterministic SQL export (SQLite)',
+      opts?.disableFkChecks ? 'PRAGMA foreign_keys = OFF;' : 'PRAGMA foreign_keys = ON;',
+      'BEGIN TRANSACTION;',
+      '',
+    ],
+    finalizeStatements: () => ['COMMIT;'],
+  },
+  postgres: {
+    label: 'PostgreSQL',
+    quoteTable: quotePgTable,
+    quoteColumn: quotePgIdentifier,
+    formatLiteral: formatPgLiteral,
+    preamble: (opts) => [
+      '-- GraftDB deterministic SQL export (PostgreSQL)',
+      'BEGIN;',
+      ...(opts?.hasDeferrableCycles ? ['SET CONSTRAINTS ALL DEFERRED;'] : []),
+      '',
+    ],
+    finalizeStatements: (manifest, serialColumns) => {
+      const exportedTables = new Set(manifest.insertionOrder);
+      const resets: string[] = [];
+      for (const ref of serialColumns) {
+        if (!exportedTables.has(ref.table)) continue;
+        const qt = quotePgTable(ref.table);
+        const qc = quotePgIdentifier(ref.column);
+        const seqTableArg = qt.replaceAll("'", "''");
+        const seqColArg = ref.column.replaceAll("'", "''");
+        resets.push(
+          `SELECT setval(pg_get_serial_sequence('${seqTableArg}', '${seqColArg}'), COALESCE((SELECT MAX(${qc}) FROM ${qt}), 1), (SELECT MAX(${qc}) FROM ${qt}) IS NOT NULL);`,
+        );
+      }
+      if (resets.length === 0) return ['COMMIT;'];
+      return ['', '-- Reset serial / identity sequences', ...resets, '', 'COMMIT;'];
+    },
+  },
+};
+
 async function writeChunk(stream: WriteStream, chunk: string): Promise<void> {
   if (!stream.write(chunk)) {
     await once(stream, 'drain');
@@ -57,36 +151,39 @@ async function writeChunk(stream: WriteStream, chunk: string): Promise<void> {
 
 export interface SqlDumpSinkOptions {
   readonly outputPath: string;
+  readonly dialect?: 'sqlite' | 'postgres';
   readonly ddlStatements?: readonly string[];
+  readonly serialColumns?: readonly SerialColumnRef[];
 }
 
 /**
- * Streaming, deterministic SQLite SQL dump sink.
+ * Streaming, deterministic SQL dump sink supporting SQLite and PostgreSQL.
  * Writes atomically via a temp file renamed on `finalize()` with zero wall-clock timestamps,
  * guaranteeing byte-for-byte identical SHA-256 outputs across repeated runs.
  */
 export class SqlDumpSink implements ExportSink {
   private readonly tempPath: string;
+  private readonly formatter: SqlDialectFormatter;
   private stream: WriteStream | null = null;
   private closed = false;
 
   constructor(private readonly options: SqlDumpSinkOptions) {
     this.tempPath = `${options.outputPath}.tmp-${randomBytes(6).toString('hex')}`;
+    this.formatter = SQL_FORMATTERS[options.dialect ?? 'sqlite'];
   }
 
-  async begin(_insertionOrder: readonly TableId[], signal: AbortSignalLike): Promise<void> {
+  async begin(
+    _insertionOrder: readonly TableId[],
+    signal: AbortSignalLike,
+    beginOptions?: SinkBeginOptions,
+  ): Promise<void> {
     if (signal.aborted) {
       throw new Error('SQL dump cancelled before begin');
     }
     const stream = createWriteStream(this.tempPath, { encoding: 'utf8', mode: 0o600 });
     this.stream = stream;
 
-    const lines: string[] = [
-      '-- GraftDB deterministic SQL export (SQLite)',
-      'PRAGMA foreign_keys = ON;',
-      'BEGIN TRANSACTION;',
-      '',
-    ];
+    const lines: string[] = [...this.formatter.preamble(beginOptions)];
     if (this.options.ddlStatements !== undefined && this.options.ddlStatements.length > 0) {
       lines.push('-- Schema DDL');
       for (const stmt of this.options.ddlStatements) {
@@ -114,11 +211,13 @@ export class SqlDumpSink implements ExportSink {
     const stream = this.stream;
     if (stream === null || rows.length === 0) return;
 
-    const quotedTable = quoteSqliteIdentifier(stripSchemaPrefix(table));
-    const quotedCols = columns.map(quoteSqliteIdentifier).join(', ');
+    const quotedTable = this.formatter.quoteTable(table);
+    const quotedCols = columns.map((c) => this.formatter.quoteColumn(c)).join(', ');
     let buffer = '';
     for (const row of rows) {
-      const valuesSql = columns.map((col) => formatSqliteLiteral(row[col] ?? null)).join(', ');
+      const valuesSql = columns
+        .map((col) => this.formatter.formatLiteral(row[col] ?? null))
+        .join(', ');
       buffer += `INSERT INTO ${quotedTable} (${quotedCols}) VALUES (${valuesSql});\n`;
     }
     await writeChunk(stream, buffer);
@@ -140,13 +239,14 @@ export class SqlDumpSink implements ExportSink {
         await writeChunk(stream, '\n-- Phase 2 deferred FK updates (cycle resolution)\n');
         wroteHeader = true;
       }
-      const quotedTable = quoteSqliteIdentifier(stripSchemaPrefix(record.table));
+      const quotedTable = this.formatter.quoteTable(record.table);
       const setClauses = Object.entries(record.fkUpdates).map(
-        ([col, value]) => `${quoteSqliteIdentifier(col)} = ${formatSqliteLiteral(value)}`,
+        ([col, value]) =>
+          `${this.formatter.quoteColumn(col)} = ${this.formatter.formatLiteral(value)}`,
       );
       const whereClauses = record.pkColumns.map(
         (col, idx) =>
-          `${quoteSqliteIdentifier(col)} = ${formatSqliteLiteral(record.pkValues[idx] ?? null)}`,
+          `${this.formatter.quoteColumn(col)} = ${this.formatter.formatLiteral(record.pkValues[idx] ?? null)}`,
       );
       await writeChunk(
         stream,
@@ -155,14 +255,15 @@ export class SqlDumpSink implements ExportSink {
     });
   }
 
-  async finalize(_manifest: ExportManifest, signal: AbortSignalLike): Promise<void> {
+  async finalize(manifest: ExportManifest, signal: AbortSignalLike): Promise<void> {
     if (signal.aborted) {
       throw new Error('SQL dump cancelled before finalize');
     }
     const stream = this.stream;
     if (stream === null) return;
 
-    await writeChunk(stream, '\nCOMMIT;\n');
+    const tail = this.formatter.finalizeStatements(manifest, this.options.serialColumns ?? []);
+    await writeChunk(stream, `\n${tail.join('\n')}\n`);
     await new Promise<void>((resolve, reject) => {
       stream.once('error', reject);
       stream.end(() => resolve());
