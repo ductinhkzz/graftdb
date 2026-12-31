@@ -2,6 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
+import { runStudioCommand } from './commands/studio.js';
 import { runVerifyCommand } from './commands/verify.js';
 
 const VERSION = '0.1.0';
@@ -12,6 +13,7 @@ Usage:
   graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb verify  --kind <sqlite|postgres|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
+  graftdb studio  (--db <path|url> | --db-env <ENV_VAR>) [options]
 
 Inspect Options:
   --db <path|url>                      SQLite file path or PostgreSQL URL (read-only)
@@ -47,6 +49,17 @@ Verify Options:
   --expected-sha256 <hex>              Verify cross-run determinism against expected digest
   --json                               Emit machine-readable JSON report
 
+Studio Options:
+  --db <path|url>                      Source SQLite file path or PostgreSQL URL (read-only)
+  --db-env <ENV_VAR>                   Read source DB URL/path from env var
+  --dialect <sqlite|postgres>          Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
+  --config <graftdb.yaml>              Enable comment-preserving saving to graftdb.yaml
+  --port <0..65535>                    Loopback port on 127.0.0.1 (default: ephemeral)
+  --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
+  --out-dir <dir>                      Allowed output directory for Studio pulls (default: cwd)
+  --no-open                            Do not auto-open the system browser
+
 General Options:
   -h, --help                           Show this help message
   -v, --version                        Show version
@@ -78,6 +91,9 @@ export async function runCli(
   }
   if (command === 'verify') {
     return runVerifyCommand(rest, signal, io, env);
+  }
+  if (command === 'studio') {
+    return runStudioCommand(rest, signal, io, env);
   }
 
   io.stderr(`Unknown command: ${command}\n\n${HELP_TEXT}`);
