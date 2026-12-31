@@ -1,0 +1,28 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Local & AI working artifacts
+.local/
+*.local.*
+.gemini/
+.claude/*.local.*
+.cursor/
+scratch/
+
+# Local database fixtures & dumps
+*.sqlite
+*.sqlite-*
+*.db
+*.dump
+*.sql.local
+
+# OS metadata
+.DS_Store
+Thumbs.db

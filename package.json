@@ -1,0 +1,28 @@
+{
+  "name": "graftdb-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first Visual Database Subsetter, Deterministic PII Anonymizer & Seed Studio",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "lint": "oxlint --deny-warnings packages apps",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "test": "vitest run",
+    "check": "pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.85.0",
+    "oxlint": "^1.100.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "packageManager": "pnpm@12.16.1"
+}
