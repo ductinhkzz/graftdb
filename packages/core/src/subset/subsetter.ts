@@ -38,7 +38,7 @@ import type {
   ReadSnapshotSession,
   SourceDialectAdapter,
 } from '../ports/index.js';
-import { encodeTupleKey } from './tuple-key.js';
+import { decodeTupleKey, encodeTupleKey } from './tuple-key.js';
 
 export interface ExecutePullOptions {
   readonly config: GraftConfig;
@@ -83,7 +83,7 @@ class InMemoryDeferredUpdateStore implements DeferredUpdateSpillStore {
 interface PendingDownwardBatch {
   readonly edge: ForeignKeyEdge;
   readonly depth: number;
-  readonly parentTuplesByKey: Map<EncodedTupleKey, readonly CellValue[]>;
+  readonly parentKeys: Set<EncodedTupleKey>;
 }
 
 interface ClosureState {
@@ -93,9 +93,9 @@ interface ClosureState {
   readonly nullifyEdgeIds: ReadonlySet<EdgeId>;
   readonly childLimitByEdgeId: ReadonlyMap<EdgeId, number>;
   readonly selectColsByTable: ReadonlyMap<TableId, readonly ColumnName[]>;
-  readonly selectedKeysByTable: Map<TableId, Map<EncodedTupleKey, readonly CellValue[]>>;
+  readonly selectedKeysByTable: Map<TableId, Set<EncodedTupleKey>>;
   readonly seenAltKeysByEdge: Map<EdgeId, Set<EncodedTupleKey>>;
-  readonly pendingUpward: Map<EdgeId, Map<EncodedTupleKey, readonly CellValue[]>>;
+  readonly pendingUpward: Map<EdgeId, Set<EncodedTupleKey>>;
   readonly pendingDownward: Map<string, PendingDownwardBatch>;
   totalSelected: number;
 }
@@ -179,13 +179,13 @@ function buildSelectColumnsByTable(graph: SchemaGraph): Map<TableId, readonly Co
   return result;
 }
 
-function getOrCreateKeyMap(
-  map: Map<TableId, Map<EncodedTupleKey, readonly CellValue[]>>,
+function getOrCreateKeySet(
+  map: Map<TableId, Set<EncodedTupleKey>>,
   tableId: TableId,
-): Map<EncodedTupleKey, readonly CellValue[]> {
+): Set<EncodedTupleKey> {
   let inner = map.get(tableId);
   if (inner === undefined) {
-    inner = new Map();
+    inner = new Set();
     map.set(tableId, inner);
   }
   return inner;
@@ -221,10 +221,10 @@ function enqueueRowNeighbors(
 
     let edgeQueue = state.pendingUpward.get(edge.id);
     if (edgeQueue === undefined) {
-      edgeQueue = new Map();
+      edgeQueue = new Set();
       state.pendingUpward.set(edge.id, edgeQueue);
     }
-    edgeQueue.set(encodedFk, fkTuple);
+    edgeQueue.add(encodedFk);
   }
 
   // Optional downward expansion: bounded by maxDepth and per-edge/default childLimit.
@@ -245,11 +245,11 @@ function enqueueRowNeighbors(
       batch = {
         edge: childEdge,
         depth,
-        parentTuplesByKey: new Map(),
+        parentKeys: new Set(),
       };
       state.pendingDownward.set(queueKey, batch);
     }
-    batch.parentTuplesByKey.set(encodedParent, parentKeyTuple);
+    batch.parentKeys.add(encodedParent);
   }
 }
 
@@ -264,8 +264,8 @@ function recordDiscoveredRow(
   if (table === undefined) return ok(false);
   const pkTuple = extractTuple(row, table.primaryKey);
   const pkKey = encodeTupleKey(pkTuple);
-  const tableMap = getOrCreateKeyMap(state.selectedKeysByTable, tableId);
-  if (tableMap.has(pkKey)) return ok(false);
+  const tableSet = getOrCreateKeySet(state.selectedKeysByTable, tableId);
+  if (tableSet.has(pkKey)) return ok(false);
 
   if (state.totalSelected + 1 > state.caps.maxTotalRows) {
     if (!enforceCapHard) return ok(false);
@@ -278,11 +278,11 @@ function recordDiscoveredRow(
     });
   }
 
-  if (!enforceCapHard && tableMap.size + 1 > state.caps.maxRowsPerTable) {
+  if (!enforceCapHard && tableSet.size + 1 > state.caps.maxRowsPerTable) {
     return ok(false);
   }
 
-  tableMap.set(pkKey, pkTuple);
+  tableSet.add(pkKey);
   state.totalSelected += 1;
   enqueueRowNeighbors(state, tableId, row, depth);
   return ok(true);
@@ -350,10 +350,10 @@ function drainWorklist(
   // Always drain mandatory upward closures BEFORE downward expansion.
   const nextUpwardEntry = state.pendingUpward.entries().next();
   if (!nextUpwardEntry.done) {
-    const [edgeId, tupleMap] = nextUpwardEntry.value;
+    const [edgeId, keySet] = nextUpwardEntry.value;
     state.pendingUpward.delete(edgeId);
     const edge = state.edgesById.get(edgeId);
-    if (edge === undefined || tupleMap.size === 0) {
+    if (edge === undefined || keySet.size === 0) {
       return drainWorklist(state, session, signal, onProgress);
     }
 
@@ -367,9 +367,10 @@ function drainWorklist(
         Math.floor(session.capabilities.maxBindParameters / Math.max(1, edge.toColumns.length)),
       ),
     );
-    const tupleChunks = chunkArray([...tupleMap.values()], safeBatchSize);
+    const keyChunks = chunkArray([...keySet], safeBatchSize);
 
-    return runSequential(tupleChunks, async (tuples) => {
+    return runSequential(keyChunks, async (keys) => {
+      const tuples = keys.map(decodeTupleKey);
       const lookupResult = await session.lookupKeysByTuples(
         {
           table: edge.toTable,
@@ -406,7 +407,7 @@ function drainWorklist(
     state.pendingDownward.delete(queueKey);
 
     const childTable = state.graph.tablesById.get(batch.edge.fromTable);
-    if (childTable === undefined || batch.parentTuplesByKey.size === 0) {
+    if (childTable === undefined || batch.parentKeys.size === 0) {
       return drainWorklist(state, session, signal, onProgress);
     }
 
@@ -430,9 +431,10 @@ function drainWorklist(
         ),
       ),
     );
-    const parentChunks = chunkArray([...batch.parentTuplesByKey.values()], safeBatchSize);
+    const parentKeyChunks = chunkArray([...batch.parentKeys], safeBatchSize);
 
-    return runSequential(parentChunks, async (parentTuples) => {
+    return runSequential(parentKeyChunks, async (parentKeys) => {
+      const parentTuples = parentKeys.map(decodeTupleKey);
       const childResult = await session.fetchBoundedChildren(
         {
           table: batch.edge.fromTable,
@@ -512,7 +514,7 @@ interface ExportTableParams {
   readonly spillStore: DeferredUpdateSpillStore;
   readonly pseudonymizer: Pseudonymizer;
   readonly table: TableMeta;
-  readonly selectedMap: ReadonlyMap<EncodedTupleKey, readonly CellValue[]>;
+  readonly selectedKeys: ReadonlySet<EncodedTupleKey>;
   readonly nullifyCols: ReadonlySet<ColumnName>;
   readonly deferredEdges: readonly DeferredEdgePlan[];
   readonly batchSize: number;
@@ -521,18 +523,14 @@ interface ExportTableParams {
 }
 
 async function exportSingleTable(params: ExportTableParams): Promise<Result<number, GraftError>> {
-  const { table, selectedMap, session, sink, spillStore, pseudonymizer, signal } = params;
-  if (selectedMap.size === 0) {
+  const { table, selectedKeys, session, sink, spillStore, pseudonymizer, signal } = params;
+  if (selectedKeys.size === 0) {
     return ok(0);
   }
 
   // Sort canonical encoded PK keys lexicographically so row order is 100% deterministic.
-  const sortedKeys = [...selectedMap.keys()].toSorted(compareStrings);
-  const pkTuples: (readonly CellValue[])[] = [];
-  for (const key of sortedKeys) {
-    const tuple = selectedMap.get(key);
-    if (tuple !== undefined) pkTuples.push(tuple);
-  }
+  const sortedKeys = [...selectedKeys].toSorted(compareStrings);
+  const pkTuples = sortedKeys.map(decodeTupleKey);
 
   const exportColumns = table.columns.filter((c) => !c.isGenerated).map((c) => c.name);
   const safeBatchSize = Math.max(
@@ -613,7 +611,7 @@ async function exportSingleTable(params: ExportTableParams): Promise<Result<numb
         stage: 'export',
         table: table.id,
         rowsExported,
-        tableTotal: selectedMap.size,
+        tableTotal: selectedKeys.size,
       });
 
       return processNextBatch();
@@ -782,6 +780,11 @@ export async function executePull(
     const closureRes = await drainWorklist(state, session, signal, deps.onProgress);
     if (!closureRes.ok) return err(closureRes.error);
 
+    // Release Stage 1 closure tracking sets before Stage 2 streaming starts.
+    state.pendingUpward.clear();
+    state.pendingDownward.clear();
+    state.seenAltKeysByEdge.clear();
+
     // Ensure every selected table has a primary key (in case upward closure reached a PK-less parent).
     for (const tableId of state.selectedKeysByTable.keys()) {
       const meta = graph.tablesById.get(tableId);
@@ -808,8 +811,8 @@ export async function executePull(
 
     const exportRes = await runSequential(plan.insertionOrder, async (tableId) => {
       const table = graph.tablesById.get(tableId);
-      const selectedMap = state.selectedKeysByTable.get(tableId);
-      if (table === undefined || selectedMap === undefined || selectedMap.size === 0) {
+      const selectedKeys = state.selectedKeysByTable.get(tableId);
+      if (table === undefined || selectedKeys === undefined || selectedKeys.size === 0) {
         return ok(undefined);
       }
 
@@ -819,13 +822,14 @@ export async function executePull(
         spillStore,
         pseudonymizer,
         table,
-        selectedMap,
+        selectedKeys,
         nullifyCols: nullifyColsByTable.get(tableId) ?? new Set(),
         deferredEdges: deferredByTable.get(tableId) ?? [],
         batchSize: caps.batchSize,
         signal,
         ...(deps.onProgress !== undefined ? { onProgress: deps.onProgress } : {}),
       });
+      state.selectedKeysByTable.delete(tableId);
       if (!countRes.ok) return err(countRes.error);
       tableRowCounts[tableId] = countRes.value;
       totalRows += countRes.value;
