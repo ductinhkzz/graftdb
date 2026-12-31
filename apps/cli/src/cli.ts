@@ -2,32 +2,50 @@
 import { pathToFileURL } from 'node:url';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
+import { runVerifyCommand } from './commands/verify.js';
 
 const VERSION = '0.1.0';
 
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 
 Usage:
-  graftdb inspect --db <sqlite-file> [options]
-  graftdb pull --db <sqlite-file> --out <path> --format <sql|jsonl|sqlite> [options]
+  graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
+  graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
+  graftdb verify  --kind <sqlite|postgres|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
 
 Inspect Options:
-  --db <path>                          Path to local SQLite database (opened read-only)
+  --db <path|url>                      SQLite file path or PostgreSQL URL (read-only)
+  --db-env <ENV_VAR>                   Read DB URL/path from env var (recommended for Postgres)
+  --dialect <sqlite|postgres>          Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
   --sample                             Boost PII detection with bounded read-only samples
   --sample-limit <1..50>               Max sampled rows per table (default: 20)
-  --json                               Emit machine-readable JSON report
   --on-unbreakable-cycle <policy>      error | defer-constraints | disable-fk-checks (default: error)
+  --json                               Emit machine-readable JSON report
 
 Pull Options:
-  --db <path>                          Path to source SQLite database (opened read-only)
-  --out <path>                         Output file (sql/sqlite) or directory (jsonl)
-  --format <sql|jsonl|sqlite>          Export format (default: sql)
+  --db <path|url>                      Source SQLite file path or PostgreSQL URL (read-only)
+  --db-env <ENV_VAR>                   Read source DB URL/path from env var
+  --target-env <ENV_VAR>               Read direct-postgres target URL from env var
+  --out <path>                         Output file (sql/sqlite) or directory (jsonl/ts-seed)
+  --format <fmt>                       sql | jsonl | ts-seed | sqlite | postgres (default: sql)
+  --framework <prisma|drizzle|generic> Seed script framework for ts-seed (default: generic)
   --config <graftdb.yaml>              Declarative config file (env var references only)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
-  --include-ddl                        Include CREATE TABLE/INDEX statements in SQL dump
+  --include-ddl                        Include CREATE TABLE/INDEX DDL in SQLite SQL dump
   --no-auto-pii                        Only apply explicit PII rules from config
+  --allow-remote-target                Allow writing to non-local PostgreSQL target host
   --json                               Emit machine-readable JSON summary
+
+Verify Options:
+  --kind <sqlite|postgres|jsonl|sql>   Target artifact kind
+  --target <path>                      File/directory/DB path to verify
+  --target-env <ENV_VAR>               Read PostgreSQL URL from env var
+  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
+  --canary <text>                      Fail if plaintext PII canary appears (repeatable)
+  --expected-sha256 <hex>              Verify cross-run determinism against expected digest
+  --json                               Emit machine-readable JSON report
 
 General Options:
   -h, --help                           Show this help message
@@ -53,10 +71,13 @@ export async function runCli(
     return 0;
   }
   if (command === 'inspect') {
-    return runInspectCommand(rest, signal, io);
+    return runInspectCommand(rest, signal, io, env);
   }
   if (command === 'pull') {
     return runPullCommand(rest, signal, io, env);
+  }
+  if (command === 'verify') {
+    return runVerifyCommand(rest, signal, io, env);
   }
 
   io.stderr(`Unknown command: ${command}\n\n${HELP_TEXT}`);

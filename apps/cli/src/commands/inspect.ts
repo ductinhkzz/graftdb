@@ -1,9 +1,9 @@
-import { parseArgs } from 'node:util';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
 import type { OnUnbreakableCyclePolicy } from '@graftdb/contracts';
-import { inspectSchema } from '@graftdb/core';
-import { SqliteSchemaIntrospector } from '@graftdb/adapters';
+import { inspectSchema, type SchemaIntrospector } from '@graftdb/core';
+import { PostgresSchemaIntrospector, SqliteSchemaIntrospector } from '@graftdb/adapters';
 import { formatInspectReport } from '../format-inspect.js';
 
 export interface IoStreams {
@@ -22,15 +22,27 @@ function parseCyclePolicy(value: string): OnUnbreakableCyclePolicy | null {
   }
 }
 
+function parseDialect(raw: string | undefined, dbTarget: string): 'sqlite' | 'postgres' | null {
+  if (raw === 'sqlite' || raw === 'postgres') return raw;
+  if (raw === undefined) {
+    return /^postgres(ql)?:\/\//i.test(dbTarget) ? 'postgres' : 'sqlite';
+  }
+  return null;
+}
+
 export async function runInspectCommand(
   args: readonly string[],
   signal: AbortSignal,
   io: IoStreams,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<number> {
   let parsed: ReturnType<
     typeof parseArgs<{
       options: {
         db: { type: 'string' };
+        'db-env': { type: 'string' };
+        dialect: { type: 'string' };
+        schema: { type: 'string'; multiple: true };
         sample: { type: 'boolean'; default: false };
         json: { type: 'boolean'; default: false };
         'sample-limit': { type: 'string' };
@@ -45,6 +57,9 @@ export async function runInspectCommand(
       args: [...args],
       options: {
         db: { type: 'string' },
+        'db-env': { type: 'string' },
+        dialect: { type: 'string' },
+        schema: { type: 'string', multiple: true },
         sample: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
         'sample-limit': { type: 'string' },
@@ -58,16 +73,25 @@ export async function runInspectCommand(
     return 2;
   }
 
-  const dbArg = parsed.values.db;
-  if (dbArg === undefined || dbArg.trim().length === 0) {
-    io.stderr('Error: --db <sqlite-file> is required.\n');
+  let dbTarget = parsed.values.db;
+  if (parsed.values['db-env'] !== undefined) {
+    const envVal = env[parsed.values['db-env']];
+    if (envVal === undefined || envVal.trim().length === 0) {
+      io.stderr(`Error: environment variable "${parsed.values['db-env']}" is missing or empty.\n`);
+      return 2;
+    }
+    dbTarget = envVal;
+  }
+
+  if (dbTarget === undefined || dbTarget.trim().length === 0) {
+    io.stderr('Error: --db <sqlite-file|postgres-url> or --db-env <ENV_VAR> is required.\n');
     return 2;
   }
 
-  const resolvedPath = resolve(dbArg);
-  if (!existsSync(resolvedPath)) {
-    io.stderr(`Error: SQLite database file not found: ${dbArg}\n`);
-    return 1;
+  const dialect = parseDialect(parsed.values.dialect, dbTarget);
+  if (dialect === null) {
+    io.stderr(`Error: invalid --dialect "${parsed.values.dialect}". Expected sqlite | postgres.\n`);
+    return 2;
   }
 
   const policyRaw = parsed.values['on-unbreakable-cycle'];
@@ -90,12 +114,25 @@ export async function runInspectCommand(
     sampleLimit = num;
   }
 
-  const introspector = new SqliteSchemaIntrospector(resolvedPath);
+  let introspector: SchemaIntrospector;
+  if (dialect === 'postgres') {
+    introspector = new PostgresSchemaIntrospector(dbTarget);
+  } else {
+    const resolvedPath = resolve(dbTarget);
+    if (!existsSync(resolvedPath)) {
+      io.stderr(`Error: SQLite database file not found: ${dbTarget}\n`);
+      return 1;
+    }
+    introspector = new SqliteSchemaIntrospector(resolvedPath);
+  }
+
   try {
+    const schemas = parsed.values.schema;
     const inspectOptions = {
       onUnbreakableCycle: policy,
       samplePii: parsed.values.sample,
       ...(sampleLimit !== undefined ? { sampleLimit } : {}),
+      ...(schemas !== undefined && schemas.length > 0 ? { includeSchemas: schemas } : {}),
     };
     const result = await inspectSchema({ introspector }, inspectOptions, signal);
     if (!result.ok) {

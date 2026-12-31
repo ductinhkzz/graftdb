@@ -6,18 +6,24 @@ import {
   parseGraftConfig,
   type ExportFormat,
   type GraftConfig,
+  type SeedFramework,
   type TargetRule,
 } from '@graftdb/contracts';
-import { executePull, type ExportSink } from '@graftdb/core';
+import { executePull, type ExportSink, type SourceDialectAdapter } from '@graftdb/core';
 import {
+  DirectPostgresSink,
   DirectSqliteSink,
   FileBackedDeferredUpdateStore,
   JsonlSink,
+  PostgresSourceAdapter,
+  SeedScriptSink,
   SqlDumpSink,
   SqliteSourceAdapter,
   loadGraftConfigFile,
   nodeHmacSha256,
+  validatePostgresTargetSafety,
   validateSqliteTargetSafety,
+  type SerialColumnRef,
 } from '@graftdb/adapters';
 import type { IoStreams } from './inspect.js';
 import { formatPullSummary } from '../format-pull.js';
@@ -26,10 +32,25 @@ function parseFormat(raw: string): ExportFormat | null {
   switch (raw) {
     case 'sql':
     case 'jsonl':
+    case 'ts-seed':
     case 'direct-sqlite':
+    case 'direct-postgres':
       return raw;
     case 'sqlite':
       return 'direct-sqlite';
+    case 'postgres':
+      return 'direct-postgres';
+    default:
+      return null;
+  }
+}
+
+function parseFramework(raw: string): SeedFramework | null {
+  switch (raw) {
+    case 'prisma':
+    case 'drizzle':
+    case 'generic':
+      return raw;
     default:
       return null;
   }
@@ -68,7 +89,7 @@ async function computeOutputDigest(
   if (format === 'sql') {
     return hashFileStreaming(outPath);
   }
-  if (format === 'jsonl') {
+  if (format === 'jsonl' || format === 'ts-seed') {
     return hashFileStreaming(join(outPath, 'manifest.json'));
   }
   return undefined;
@@ -84,13 +105,19 @@ export async function runPullCommand(
     typeof parseArgs<{
       options: {
         db: { type: 'string' };
+        'db-env': { type: 'string' };
+        'target-env': { type: 'string' };
+        dialect: { type: 'string' };
+        schema: { type: 'string'; multiple: true };
         out: { type: 'string' };
         format: { type: 'string'; default: 'sql' };
+        framework: { type: 'string'; default: 'generic' };
         config: { type: 'string' };
         target: { type: 'string'; multiple: true };
         'secret-env': { type: 'string'; default: 'GRAFTDB_SECRET' };
         'include-ddl': { type: 'boolean'; default: false };
         'no-auto-pii': { type: 'boolean'; default: false };
+        'allow-remote-target': { type: 'boolean'; default: false };
         json: { type: 'boolean'; default: false };
       };
       strict: true;
@@ -102,13 +129,19 @@ export async function runPullCommand(
       args: [...args],
       options: {
         db: { type: 'string' },
+        'db-env': { type: 'string' },
+        'target-env': { type: 'string' },
+        dialect: { type: 'string' },
+        schema: { type: 'string', multiple: true },
         out: { type: 'string' },
         format: { type: 'string', default: 'sql' },
+        framework: { type: 'string', default: 'generic' },
         config: { type: 'string' },
         target: { type: 'string', multiple: true },
         'secret-env': { type: 'string', default: 'GRAFTDB_SECRET' },
         'include-ddl': { type: 'boolean', default: false },
         'no-auto-pii': { type: 'boolean', default: false },
+        'allow-remote-target': { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
       },
       strict: true,
@@ -118,34 +151,30 @@ export async function runPullCommand(
     return 2;
   }
 
-  const dbArg = parsed.values.db;
-  const outArg = parsed.values.out;
-  if (dbArg === undefined || outArg === undefined) {
-    io.stderr('Error: --db <sqlite-file> and --out <output-path> are required.\n');
-    return 2;
-  }
-
   const format = parseFormat(parsed.values.format);
   if (format === null) {
     io.stderr(
-      `Error: invalid --format "${parsed.values.format}". Expected sql | jsonl | sqlite.\n`,
+      `Error: invalid --format "${parsed.values.format}". Expected sql | jsonl | ts-seed | sqlite | postgres.\n`,
     );
     return 2;
   }
 
-  const sourcePath = resolve(dbArg);
-  const outPath = resolve(outArg);
-  if (!existsSync(sourcePath)) {
-    io.stderr(`Error: SQLite database file not found: ${dbArg}\n`);
-    return 1;
+  const framework = parseFramework(parsed.values.framework);
+  if (framework === null) {
+    io.stderr(
+      `Error: invalid --framework "${parsed.values.framework}". Expected prisma | drizzle | generic.\n`,
+    );
+    return 2;
   }
 
-  if (format === 'direct-sqlite') {
-    const safety = validateSqliteTargetSafety(sourcePath, outPath);
-    if (!safety.ok) {
-      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+  let dbInput = parsed.values.db;
+  if (parsed.values['db-env'] !== undefined) {
+    const val = env[parsed.values['db-env']];
+    if (val === undefined || val.trim().length === 0) {
+      io.stderr(`Error: environment variable "${parsed.values['db-env']}" is missing or empty.\n`);
       return 2;
     }
+    dbInput = val;
   }
 
   let config: GraftConfig;
@@ -156,6 +185,9 @@ export async function runPullCommand(
       return 2;
     }
     config = loaded.value;
+    if (dbInput === undefined) {
+      dbInput = env[config.sourceEnv];
+    }
   } else {
     const targetSpecs = parsed.values.target ?? [];
     if (targetSpecs.length === 0) {
@@ -175,9 +207,14 @@ export async function runPullCommand(
       }
       targets.push(target);
     }
+    const inferredDialect =
+      parsed.values.dialect === 'postgres' ||
+      (dbInput !== undefined && /^postgres(ql)?:\/\//i.test(dbInput))
+        ? 'postgres'
+        : 'sqlite';
     const built = parseGraftConfig({
       version: 1,
-      dialect: 'sqlite',
+      dialect: inferredDialect,
       sourceEnv: 'GRAFTDB_SOURCE_URL',
       secretEnv: parsed.values['secret-env'],
       targets,
@@ -189,6 +226,13 @@ export async function runPullCommand(
     config = built.value;
   }
 
+  if (dbInput === undefined || dbInput.trim().length === 0) {
+    io.stderr(
+      `Error: source database is required (--db, --db-env, or env var "${config.sourceEnv}").\n`,
+    );
+    return 2;
+  }
+
   const secretValue = env[config.secretEnv];
   if (secretValue === undefined || secretValue.trim().length === 0) {
     io.stderr(
@@ -197,13 +241,69 @@ export async function runPullCommand(
     return 2;
   }
 
-  const source = new SqliteSourceAdapter(sourcePath);
+  const isPostgresSource =
+    config.dialect === 'postgres' ||
+    parsed.values.dialect === 'postgres' ||
+    /^postgres(ql)?:\/\//i.test(dbInput);
+
+  let outPath = '';
+  let pgTargetUrl: string | undefined;
+
+  if (format === 'direct-postgres') {
+    const targetEnvName = parsed.values['target-env'] ?? config.targetEnv ?? 'GRAFTDB_TARGET_URL';
+    pgTargetUrl = env[targetEnvName];
+    if (pgTargetUrl === undefined || pgTargetUrl.trim().length === 0) {
+      io.stderr(`Error: target PostgreSQL env var "${targetEnvName}" is missing or empty.\n`);
+      return 2;
+    }
+    const safety = validatePostgresTargetSafety(
+      dbInput,
+      pgTargetUrl,
+      parsed.values['allow-remote-target'],
+    );
+    if (!safety.ok) {
+      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+      return 2;
+    }
+    outPath = targetEnvName;
+  } else {
+    const outArg = parsed.values.out;
+    if (outArg === undefined || outArg.trim().length === 0) {
+      io.stderr('Error: --out <output-path> is required for file/directory exports.\n');
+      return 2;
+    }
+    outPath = resolve(outArg);
+  }
+
+  const sourcePath = isPostgresSource ? dbInput : resolve(dbInput);
+  if (!isPostgresSource && !existsSync(sourcePath)) {
+    io.stderr(`Error: SQLite database file not found: ${dbInput}\n`);
+    return 1;
+  }
+
+  if (format === 'direct-sqlite') {
+    const safety = validateSqliteTargetSafety(sourcePath, outPath);
+    if (!safety.ok) {
+      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+      return 2;
+    }
+  }
+
+  const schemas =
+    parsed.values.schema !== undefined && parsed.values.schema.length > 0
+      ? parsed.values.schema
+      : ['public'];
+
+  const sqliteSource = isPostgresSource ? null : new SqliteSourceAdapter(sourcePath);
+  const pgSource = isPostgresSource ? new PostgresSourceAdapter(sourcePath, schemas) : null;
+  const source: SourceDialectAdapter =
+    pgSource ?? sqliteSource ?? new SqliteSourceAdapter(sourcePath);
   const spillStore = new FileBackedDeferredUpdateStore(10_000);
 
   try {
     let ddlStatements: readonly string[] | undefined;
-    if (parsed.values['include-ddl'] || format === 'direct-sqlite') {
-      const ddlRes = source.readSourceDdl();
+    if (sqliteSource !== null && (parsed.values['include-ddl'] || format === 'direct-sqlite')) {
+      const ddlRes = sqliteSource.readSourceDdl();
       if (!ddlRes.ok) {
         io.stderr(`Error [${ddlRes.error.code}]: ${ddlRes.error.message}\n`);
         return 1;
@@ -211,22 +311,49 @@ export async function runPullCommand(
       ddlStatements = ddlRes.value;
     }
 
+    let serialColumns: readonly SerialColumnRef[] | undefined;
+    if (pgSource !== null && (format === 'sql' || format === 'direct-postgres')) {
+      const serialRes = await pgSource.readSerialColumns(signal);
+      if (!serialRes.ok) {
+        io.stderr(`Error [${serialRes.error.code}]: ${serialRes.error.message}\n`);
+        return 1;
+      }
+      serialColumns = serialRes.value;
+    }
+
     let sink: ExportSink;
     switch (format) {
       case 'sql':
         sink = new SqlDumpSink({
           outputPath: outPath,
+          dialect: isPostgresSource ? 'postgres' : 'sqlite',
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
+          ...(serialColumns !== undefined ? { serialColumns } : {}),
         });
         break;
       case 'jsonl':
         sink = new JsonlSink(outPath);
+        break;
+      case 'ts-seed':
+        sink = new SeedScriptSink({ outputDir: outPath, framework });
         break;
       case 'direct-sqlite':
         sink = new DirectSqliteSink({
           sourcePath,
           targetPath: outPath,
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
+        });
+        break;
+      case 'direct-postgres':
+        if (pgTargetUrl === undefined) {
+          io.stderr('Error: missing PostgreSQL target URL.\n');
+          return 2;
+        }
+        sink = new DirectPostgresSink({
+          sourceUrl: sourcePath,
+          targetUrl: pgTargetUrl,
+          allowRemoteTarget: parsed.values['allow-remote-target'],
+          ...(serialColumns !== undefined ? { serialColumns } : {}),
         });
         break;
     }
