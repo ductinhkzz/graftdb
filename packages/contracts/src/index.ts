@@ -76,9 +76,18 @@ export type {
   PullCaps,
   PullProgressEvent,
   PullSummary,
+  SeedFramework,
   SeedKeyQuery,
+  SinkBeginOptions,
   TupleKeyLookupQuery,
 } from './pull.js';
+
+export type {
+  VerifyCheckKind,
+  VerifyCheckResult,
+  VerifyReport,
+  VerifyTargetKind,
+} from './verify.js';
 
 export type {
   CycleResolutionStrategy,

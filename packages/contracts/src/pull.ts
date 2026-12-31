@@ -3,7 +3,14 @@ import type { PiiRule } from './config.js';
 import type { FilterExpr } from './filter.js';
 import type { CellValue } from './schema.js';
 
-export type ExportFormat = 'sql' | 'jsonl' | 'direct-sqlite';
+export type ExportFormat = 'sql' | 'jsonl' | 'ts-seed' | 'direct-sqlite' | 'direct-postgres';
+
+export type SeedFramework = 'prisma' | 'drizzle' | 'generic';
+
+export interface SinkBeginOptions {
+  readonly hasDeferrableCycles: boolean;
+  readonly disableFkChecks: boolean;
+}
 
 export type PiiTransformerId = PiiRule['transformer'];
 
