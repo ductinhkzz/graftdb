@@ -13,10 +13,10 @@ import {
 } from '@xyflow/react';
 import { GitBranch, KeyRound, ShieldAlert, Table2, Target } from 'lucide-react';
 import type { TableId } from '@graftdb/contracts';
-import { ToneBadge } from '@/components/ToneBadge';
+import { cn } from 'cn';
+import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import type { GraphLayoutResult, TableNodeViewData } from '@/lib/graph-layout';
-import { cn } from '@/lib/utils';
 
 type StudioNodeData = TableNodeViewData & Record<string, unknown>;
 type StudioFlowNode = Node<StudioNodeData, 'tableNode'>;

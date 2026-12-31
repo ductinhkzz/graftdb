@@ -7,11 +7,11 @@ import type {
   TableId,
   TableMeta,
 } from '@graftdb/contracts';
-import { HeaderBar } from '@/components/HeaderBar';
-import { InspectorPanel } from '@/components/InspectorPanel';
-import { PullRunnerDialog } from '@/components/PullRunnerDialog';
-import { SchemaCanvas } from '@/components/SchemaCanvas';
-import { YamlConfigDialog } from '@/components/YamlConfigDialog';
+import { HeaderBar } from '@/components/header-bar';
+import { InspectorPanel } from '@/components/inspector-panel';
+import { PullRunnerDialog } from '@/components/pull-runner-dialog';
+import { SchemaCanvas } from '@/components/schema-canvas';
+import { YamlConfigDialog } from '@/components/yaml-config-dialog';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { bootstrapSessionToken, fetchPreview, fetchSchema } from '@/lib/api';
 import { buildGraphLayout } from '@/lib/graph-layout';

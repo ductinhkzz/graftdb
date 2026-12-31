@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react';
+import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
-import { cn } from '@/lib/utils';
 
-export type BadgeTone = 'emerald' | 'amber' | 'sky';
+type BadgeTone = 'emerald' | 'amber' | 'sky';
 
 const TONE_CLASSES: Readonly<Record<BadgeTone, string>> = {
   emerald: 'border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',

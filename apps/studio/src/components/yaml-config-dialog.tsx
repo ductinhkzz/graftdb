@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Loader2, Save } from 'lucide-react';
 import { stringify } from 'yaml';
 import type { GraftConfig } from '@graftdb/contracts';
-import { ToneBadge } from '@/components/ToneBadge';
+import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {

@@ -7,7 +7,7 @@ import type {
   StudioJobEvent,
   StudioPullFormat,
 } from '@graftdb/contracts';
-import { ToneBadge } from '@/components/ToneBadge';
+import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {

@@ -24,8 +24,9 @@ import type {
   TableMeta,
   TargetRule,
 } from '@graftdb/contracts';
-import { NumericInput } from '@/components/NumericInput';
-import { ToneBadge } from '@/components/ToneBadge';
+import { cn } from 'cn';
+import { NumericInput } from '@/components/numeric-input';
+import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -49,7 +50,6 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { cn } from '@/lib/utils';
 
 const PII_TRANSFORMERS: readonly PiiTransformerId[] = [
   'email',
