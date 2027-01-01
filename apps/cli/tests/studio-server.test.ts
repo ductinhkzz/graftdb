@@ -477,8 +477,8 @@ describe('Studio loopback server security & APIs', () => {
     expect(mismatchBody.error.code).toBe('DIALECT_MISMATCH');
   });
 
-  it('rejects direct-sqlite format when Studio source is not sqlite', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'graftdb-pg-guard-'));
+  it('supports cross-dialect direct-sqlite export when Studio source is not sqlite', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'graftdb-pg-sqlite-'));
     tempDirs.push(dir);
     const dbPath = join(dir, 'source.sqlite');
     createFixtureDb(dbPath);
@@ -514,9 +514,10 @@ describe('Studio loopback server security & APIs', () => {
         outputName: 'out.sqlite',
       }),
     });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: { code: string } };
-    expect(body.error.code).toBe('FORMAT_NOT_SUPPORTED');
+    expect(res.status).toBe(200);
+    const events = parseSseEvents(await res.text());
+    expect(events.some((e) => e.type === 'complete')).toBe(true);
+    expect(existsSync(join(dir, 'out.sqlite'))).toBe(true);
   });
 
   it('serves the built Vite SPA index.html with strict CSP headers', async () => {

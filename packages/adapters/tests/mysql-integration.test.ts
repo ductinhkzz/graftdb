@@ -8,12 +8,16 @@ import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
 import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   DirectMysqlSink,
+  DirectSqliteSink,
   JsonlArtifactVerifier,
   MysqlDbVerifier,
   MysqlSourceAdapter,
   SeedScriptSink,
   SqlDumpSink,
+  SqliteDbVerifier,
+  createSqliteTableNameResolver,
   nodeHmacSha256,
+  synthesizeSqliteDdl,
 } from '../src/index.js';
 
 const MYSQL_URL = process.env['GRAFTDB_TEST_MYSQL_URL'];
@@ -302,5 +306,107 @@ describe.runIf(Boolean(MYSQL_URL))('MySQL 8.4 live integration suite', () => {
     );
     expect(verifySeed.ok).toBe(true);
     if (verifySeed.ok) expect(verifySeed.value.passed).toBe(true);
+  });
+
+  it('supports MySQL 8.4 -> local SQLite sandbox, JSON json_mask, --where string, and repeatable truncate', async () => {
+    const srcPool = createPool({ uri: sourceUrl, connectionLimit: 1 });
+    try {
+      await srcPool.query(
+        `UPDATE users SET metadata = '{"tier":"pro","customer":{"email":"mysql.nested@example.test","phone":"+15558880001"}}' WHERE id = 1`,
+      );
+    } finally {
+      await srcPool.end();
+    }
+
+    const secret = Buffer.from('mysql84-p1-evidence-secret', 'utf8');
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'mysql',
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      targets: [{ mode: 'sample', table: 'orders', limit: 10, where: "status = 'paid'" }],
+      pii: [
+        {
+          table: 'users',
+          column: 'metadata',
+          transformer: 'json_mask',
+          jsonPaths: [
+            { path: '$.customer.email', transformer: 'email' },
+            { path: '$..phone', transformer: 'phone' },
+          ],
+        },
+      ],
+    });
+    expect(cfg.ok).toBe(true);
+    if (!cfg.ok) return;
+
+    const source = new MysqlSourceAdapter(sourceUrl);
+    const sqliteOut = join(tempDir, 'mysql-to-sqlite-sandbox.sqlite');
+    try {
+      // Repeatable direct MySQL pull with truncate: true
+      const runDirectMysql = () =>
+        executePull(
+          {
+            source,
+            sink: new DirectMysqlSink({
+              sourceUrl,
+              targetUrl: targetDirectUrl,
+              truncate: true,
+            }),
+            hmacSha256: nodeHmacSha256,
+          },
+          { config: cfg.value, format: 'direct-mysql', secretBytes: secret },
+          new AbortController().signal,
+        );
+      const firstRun = await runDirectMysql();
+      expect(firstRun.ok, firstRun.ok ? '' : JSON.stringify(firstRun.error)).toBe(true);
+      const secondRun = await runDirectMysql();
+      expect(secondRun.ok, secondRun.ok ? '' : JSON.stringify(secondRun.error)).toBe(true);
+
+      // Cross-dialect MySQL 8.4 -> Local SQLite sandbox
+      const schemaRes = await source.introspector.introspect({}, new AbortController().signal);
+      if (!schemaRes.ok) throw new Error(schemaRes.error.message);
+      const resolver = createSqliteTableNameResolver(schemaRes.value);
+      const ddl = synthesizeSqliteDdl(schemaRes.value, { tableNameResolver: resolver });
+      const sqliteRes = await executePull(
+        {
+          source,
+          sink: new DirectSqliteSink({
+            sourcePath: sourceUrl,
+            targetPath: sqliteOut,
+            ddlStatements: ddl,
+            tableNameResolver: resolver,
+          }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'direct-sqlite', secretBytes: secret },
+        new AbortController().signal,
+      );
+      expect(sqliteRes.ok, sqliteRes.ok ? '' : JSON.stringify(sqliteRes.error)).toBe(true);
+    } finally {
+      await source.close();
+    }
+
+    const verifyMysql = await verifyArtifact(
+      { verifier: new MysqlDbVerifier(targetDirectUrl) },
+      {
+        targetKind: 'mysql',
+        canaries: ['mysql.alice.canary@example.test', 'mysql.nested@example.test', '+15558880001'],
+      },
+      new AbortController().signal,
+    );
+    expect(verifyMysql.ok).toBe(true);
+    if (verifyMysql.ok) expect(verifyMysql.value.passed).toBe(true);
+
+    const verifySqlite = await verifyArtifact(
+      { verifier: new SqliteDbVerifier(sqliteOut) },
+      {
+        targetKind: 'sqlite',
+        canaries: ['mysql.alice.canary@example.test', 'mysql.nested@example.test', '+15558880001'],
+      },
+      new AbortController().signal,
+    );
+    expect(verifySqlite.ok).toBe(true);
+    if (verifySqlite.ok) expect(verifySqlite.value.passed).toBe(true);
   });
 });

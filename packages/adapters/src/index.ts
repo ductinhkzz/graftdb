@@ -1,5 +1,9 @@
 export { SqliteSchemaIntrospector } from './dialects/sqlite/sqlite-introspector.js';
 export { SqliteSourceAdapter } from './dialects/sqlite/sqlite-snapshot-session.js';
+export {
+  createSqliteTableNameResolver,
+  synthesizeSqliteDdl,
+} from './dialects/sqlite/sqlite-ddl-synthesizer.js';
 
 export { redactPgUrl, validatePostgresTargetSafety } from './dialects/postgres/pg-quote.js';
 export { compilePgFilter } from './dialects/postgres/pg-filter-compiler.js';

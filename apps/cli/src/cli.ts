@@ -81,6 +81,8 @@ Pull Options:
   --framework <prisma|drizzle|generic> Seed script framework for ts-seed (default: generic)
   --config <graftdb.yaml>              Declarative config file (env var references only)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
+  --where <expr>                       Safe filter expression (e.g. "status = 'failed' AND org_id = 7")
+  --truncate                           Clear existing target tables in reverse FK order before direct load
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
   --ephemeral-secret                   Generate a one-off secret when secret env var is unset (non-deterministic)
   --env-file <path>                    Load environment variables from a specific .env file

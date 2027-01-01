@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { FilterExprSchema } from './filter.js';
+import { FilterExprSchema, type FilterExpr, type FilterScalar } from './filter.js';
+import { parseWhereExpression } from './filter-parser.js';
 import { err, ok, type Result } from './result.js';
 import type { ConfigValidationError } from './errors.js';
 
@@ -39,6 +40,48 @@ const OrderByClauseSchema = z.object({
   direction: z.enum(['asc', 'desc']).default('desc'),
 });
 
+const ScalarRecordSchema = z.record(
+  ColumnRefSchema,
+  z.union([z.string(), z.number().finite(), z.boolean(), z.null()]),
+);
+
+function objectToFilterExpr(
+  record: Readonly<Record<string, FilterScalar | null>>,
+): FilterExpr | null {
+  const entries = Object.entries(record);
+  if (entries.length === 0) return null;
+  const predicates: FilterExpr[] = entries.map(([column, value]) =>
+    value === null
+      ? { kind: 'nullCheck', column, isNull: true }
+      : { kind: 'cmp', column, op: 'eq', value },
+  );
+  return predicates.length === 1 && predicates[0] !== undefined
+    ? predicates[0]
+    : { kind: 'and', predicates };
+}
+
+const FlexibleWhereSchema: z.ZodType<FilterExpr> = z
+  .union([FilterExprSchema, z.string().min(1).max(2048), ScalarRecordSchema])
+  .transform((raw, ctx) => {
+    if (typeof raw === 'string') {
+      const parsed = parseWhereExpression(raw);
+      if (!parsed.ok) {
+        ctx.addIssue({ code: 'custom', message: parsed.error.message });
+        return z.NEVER;
+      }
+      return parsed.value;
+    }
+    if ('kind' in raw && typeof raw.kind === 'string') {
+      return raw as FilterExpr;
+    }
+    const expr = objectToFilterExpr(raw as Readonly<Record<string, FilterScalar | null>>);
+    if (expr === null) {
+      ctx.addIssue({ code: 'custom', message: 'Object where filter cannot be empty' });
+      return z.NEVER;
+    }
+    return expr;
+  });
+
 const TargetRuleSchema = z.discriminatedUnion('mode', [
   z.object({
     mode: z.literal('full'),
@@ -49,7 +92,7 @@ const TargetRuleSchema = z.discriminatedUnion('mode', [
     table: TableRefSchema,
     limit: z.number().int().positive().max(500_000),
     orderBy: z.array(OrderByClauseSchema).max(8).optional(),
-    where: FilterExprSchema.optional(),
+    where: FlexibleWhereSchema.optional(),
   }),
 ]);
 
@@ -72,29 +115,39 @@ const EdgeOverrideSchema = z.object({
   childLimit: z.number().int().nonnegative().max(10_000).optional(),
 });
 
-export const PiiRuleSchema = z
+const ScalarPiiTransformerSchema = z.enum([
+  'email',
+  'first_name',
+  'last_name',
+  'full_name',
+  'phone',
+  'street_address',
+  'city',
+  'postal_code',
+  'ip_address',
+  'uuid',
+  'credit_card',
+  'date_shift',
+  'number_jitter',
+  'redact',
+  'constant',
+  'nullify',
+  'preserve',
+]);
+
+const JSON_PATH_PATTERN = /^\$(?:\.[A-Za-z_][A-Za-z0-9_]*|\[\*\]|\.\.[A-Za-z_][A-Za-z0-9_]*)+$/;
+
+const JsonPathRuleSchema = z
   .object({
-    table: TableRefSchema,
-    column: ColumnRefSchema,
-    transformer: z.enum([
-      'email',
-      'first_name',
-      'last_name',
-      'full_name',
-      'phone',
-      'street_address',
-      'city',
-      'postal_code',
-      'ip_address',
-      'uuid',
-      'credit_card',
-      'date_shift',
-      'number_jitter',
-      'redact',
-      'constant',
-      'nullify',
-      'preserve',
-    ]),
+    path: z
+      .string()
+      .min(2)
+      .max(256)
+      .regex(
+        JSON_PATH_PATTERN,
+        'JSON path must start with "$" and contain .prop, [*], or ..prop segments (e.g. "$.customer.email", "$..phone")',
+      ),
+    transformer: ScalarPiiTransformerSchema,
     value: z.string().max(512).optional(),
   })
   .superRefine((rule, ctx) => {
@@ -110,6 +163,45 @@ export const PiiRuleSchema = z
         code: 'custom',
         path: ['value'],
         message: '"value" is only allowed when transformer is "constant"',
+      });
+    }
+  });
+
+export const PiiRuleSchema = z
+  .object({
+    table: TableRefSchema,
+    column: ColumnRefSchema,
+    transformer: z.enum([...ScalarPiiTransformerSchema.options, 'json_mask']),
+    value: z.string().max(512).optional(),
+    jsonPaths: z.array(JsonPathRuleSchema).min(1).max(64).optional(),
+  })
+  .superRefine((rule, ctx) => {
+    if (rule.transformer === 'constant' && rule.value === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: 'Transformer "constant" requires a "value" field',
+      });
+    }
+    if (rule.transformer !== 'constant' && rule.value !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: '"value" is only allowed when transformer is "constant"',
+      });
+    }
+    if (rule.transformer === 'json_mask' && rule.jsonPaths === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['jsonPaths'],
+        message: 'Transformer "json_mask" requires a non-empty "jsonPaths" array',
+      });
+    }
+    if (rule.transformer !== 'json_mask' && rule.jsonPaths !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['jsonPaths'],
+        message: '"jsonPaths" is only allowed when transformer is "json_mask"',
       });
     }
   });
@@ -141,6 +233,7 @@ export type TargetRule = z.infer<typeof TargetRuleSchema>;
 export type VirtualForeignKeyInput = z.infer<typeof VirtualForeignKeySchema>;
 export type EdgeOverride = z.infer<typeof EdgeOverrideSchema>;
 export type PiiRule = z.infer<typeof PiiRuleSchema>;
+export type JsonPathRule = z.infer<typeof JsonPathRuleSchema>;
 export type OnUnbreakableCyclePolicy = GraftConfig['onUnbreakableCycle'];
 
 export function parseGraftConfig(raw: unknown): Result<GraftConfig, ConfigValidationError> {

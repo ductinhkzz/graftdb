@@ -28,11 +28,13 @@ export type {
 
 export { FilterExprSchema } from './filter.js';
 export type { FilterExpr, FilterScalar } from './filter.js';
+export { parseWhereExpression } from './filter-parser.js';
 
 export { parseGraftConfig } from './config.js';
 export type {
   EdgeOverride,
   GraftConfig,
+  JsonPathRule,
   OnUnbreakableCyclePolicy,
   PiiRule,
   TargetRule,

@@ -325,4 +325,82 @@ describe('createPseudonymizer', () => {
     expect(p.warnings.some((w) => w.includes('missing_table'))).toBe(true);
     expect(p.warnings.some((w) => w.includes('renamed_col'))).toBe(true);
   });
+
+  it('masks nested JSON/JSONB paths and JSON strings deterministically while preserving untouched keys', () => {
+    const uId = makeTableId('public', 'users');
+    const tables = new Map<TableId, TableMeta>([
+      [
+        uId,
+        {
+          id: uId,
+          schema: 'public',
+          name: 'users',
+          columns: [col('metadata', null), col('raw_json_text', null)],
+          primaryKey: [],
+          uniqueConstraints: [],
+          foreignKeys: [],
+        },
+      ],
+    ]);
+    const rules = [
+      {
+        table: 'public.users',
+        column: 'metadata',
+        transformer: 'json_mask' as const,
+        jsonPaths: [
+          { path: '$.customer.email', transformer: 'email' as const },
+          { path: '$.items[*].phone', transformer: 'phone' as const },
+          { path: '$..token', transformer: 'constant' as const, value: 'masked_tok' },
+        ],
+      },
+      {
+        table: 'public.users',
+        column: 'raw_json_text',
+        transformer: 'json_mask' as const,
+        jsonPaths: [{ path: '$.email', transformer: 'email' as const }],
+      },
+    ];
+
+    const p = createPseudonymizer({
+      secretBytes: Buffer.from('json-mask-secret-v1', 'utf8'),
+      hmacSha256: testHmac,
+      equivalenceClasses: [],
+      explicitRules: rules,
+      detectedFindings: [],
+      tablesById: tables,
+      defaultSchema: 'public',
+      autoAnonymizeDetected: false,
+    });
+
+    const inputObj = {
+      tier: 'enterprise',
+      customer: { email: 'vip.canary@example.test', plan: 'pro' },
+      items: [
+        { sku: 'A', phone: '+15551112222' },
+        { sku: 'B', phone: '+15553334444', nested: { token: 'sk_live_secret' } },
+      ],
+    };
+    const out = p.pseudonymizeCell(uId, asColumnName('metadata'), { json: inputObj });
+    expect(typeof out === 'object' && out !== null && 'json' in out).toBe(true);
+    if (typeof out === 'object' && out !== null && 'json' in out) {
+      const jsonText = JSON.stringify(out.json);
+      expect(jsonText).not.toContain('vip.canary@example.test');
+      expect(jsonText).not.toContain('+15551112222');
+      expect(jsonText).not.toContain('+15553334444');
+      expect(jsonText).not.toContain('sk_live_secret');
+      expect(jsonText).toContain('masked_tok');
+      expect(jsonText).toContain('"tier":"enterprise"');
+      expect(jsonText).toContain('"plan":"pro"');
+    }
+
+    const outStr = String(
+      p.pseudonymizeCell(
+        uId,
+        asColumnName('raw_json_text'),
+        JSON.stringify({ email: 'text.canary@example.test', note: 'keep' }),
+      ),
+    );
+    expect(outStr).not.toContain('text.canary@example.test');
+    expect(outStr).toContain('"note":"keep"');
+  });
 });

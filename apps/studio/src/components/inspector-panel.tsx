@@ -67,6 +67,7 @@ const PII_TRANSFORMERS: readonly PiiTransformerId[] = [
   'number_jitter',
   'redact',
   'constant',
+  'json_mask',
   'nullify',
   'preserve',
 ];

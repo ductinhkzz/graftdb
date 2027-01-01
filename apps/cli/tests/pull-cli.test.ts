@@ -186,4 +186,52 @@ describe('graftdb pull CLI', () => {
     expect(demoIo.getStdout()).toContain('GraftDB Offline Demo');
     expect(demoIo.getStdout()).toContain('PASS');
   });
+
+  it('supports --where safe expression filter and repeatable direct-sqlite --truncate', async () => {
+    const { dir, dbPath } = makeFixture();
+    const targetDb = join(dir, 'target.sqlite');
+    const firstIo = captureIo();
+    const firstCode = await runCli(
+      [
+        'pull',
+        '--db',
+        dbPath,
+        '--out',
+        targetDb,
+        '--format',
+        'sqlite',
+        '--target',
+        'users',
+        '--where',
+        'id = 1',
+      ],
+      new AbortController().signal,
+      firstIo.io,
+      { GRAFTDB_SECRET: 'repeat-secret-key' },
+    );
+    expect(firstCode).toBe(0);
+
+    // Re-running with --truncate succeeds cleanly without duplicate PK crash
+    const secondIo = captureIo();
+    const secondCode = await runCli(
+      [
+        'pull',
+        '--db',
+        dbPath,
+        '--out',
+        targetDb,
+        '--format',
+        'sqlite',
+        '--target',
+        'users',
+        '--where',
+        'id = 1',
+        '--truncate',
+      ],
+      new AbortController().signal,
+      secondIo.io,
+      { GRAFTDB_SECRET: 'repeat-secret-key' },
+    );
+    expect(secondCode).toBe(0);
+  });
 });

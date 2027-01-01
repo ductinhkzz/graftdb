@@ -7,6 +7,7 @@ import type {
   DomainKey,
   ExportManifest,
   GraftError,
+  JsonPathRule,
   RawSchemaMetadata,
   Result,
   RowRecord,
@@ -95,6 +96,7 @@ export interface TransformContext {
   readonly maxLength: number | null;
   readonly isUnique?: boolean;
   readonly constantValue?: string;
+  readonly jsonPaths?: readonly JsonPathRule[];
   readonly hmacSha256: HmacSha256Fn;
 }
 

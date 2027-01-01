@@ -2,12 +2,19 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asColumnName, asTableId } from '@ghost-alpha/graftdb-contracts';
+import {
+  asColumnName,
+  asTableId,
+  makeTableId,
+  type RawSchemaMetadata,
+} from '@ghost-alpha/graftdb-contracts';
 import {
   JsonlArtifactVerifier,
   SqlDumpSink,
   SqlDumpVerifier,
+  createSqliteTableNameResolver,
   formatPgLiteral,
+  synthesizeSqliteDdl,
 } from '../src/index.js';
 
 const tempDirs: string[] = [];
@@ -24,6 +31,21 @@ afterEach(() => {
     if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function makeSynthCol(name: string, normalizedType: 'integer' | 'string' | 'boolean', pk = false) {
+  return {
+    name: asColumnName(name),
+    rawType: normalizedType,
+    normalizedType,
+    nullable: !pk,
+    isPrimaryKey: pk,
+    primaryKeyOrdinal: pk ? 1 : 0,
+    isUnique: pk,
+    isGenerated: false,
+    maxLength: null,
+    defaultExpr: null,
+  };
+}
 
 describe('P0 adapter hardening', () => {
   it('formats PostgreSQL native arrays distinctly from jsonb and emits OVERRIDING SYSTEM VALUE / disableFkChecks', async () => {
@@ -120,5 +142,52 @@ describe('P0 adapter hardening', () => {
       expect(res.value.passed).toBe(false);
       expect(res.value.violations?.[0]).toContain('outside artifact directory');
     }
+  });
+
+  it('synthesizeSqliteDdl handles single-schema and multi-schema PostgreSQL metadata cleanly', () => {
+    const singleSchema: RawSchemaMetadata = {
+      dialect: 'postgres',
+      capabilities: {
+        kind: 'postgres',
+        supportsDeferrableConstraints: true,
+        supportsWindowFunctions: true,
+        supportsSerialSequences: true,
+        maxBindParameters: 65_535,
+      },
+      tables: [
+        {
+          id: makeTableId('public', 'users'),
+          schema: 'public',
+          name: 'users',
+          columns: [makeSynthCol('id', 'integer', true), makeSynthCol('active', 'boolean')],
+          primaryKey: [asColumnName('id')],
+          uniqueConstraints: [],
+          foreignKeys: [],
+        },
+      ],
+    };
+    const singleDdl = synthesizeSqliteDdl(singleSchema);
+    expect(singleDdl[0]).toContain('CREATE TABLE IF NOT EXISTS "users"');
+    expect(singleDdl[0]).toContain('"active" INTEGER');
+
+    const multiSchema: RawSchemaMetadata = {
+      ...singleSchema,
+      tables: [
+        ...singleSchema.tables,
+        {
+          id: makeTableId('billing', 'invoices'),
+          schema: 'billing',
+          name: 'invoices',
+          columns: [makeSynthCol('id', 'integer', true), makeSynthCol('user_id', 'integer')],
+          primaryKey: [asColumnName('id')],
+          uniqueConstraints: [],
+          foreignKeys: [],
+        },
+      ],
+    };
+    const resolver = createSqliteTableNameResolver(multiSchema);
+    expect(resolver(makeTableId('billing', 'invoices'))).toBe('billing__invoices');
+    const multiDdl = synthesizeSqliteDdl(multiSchema, { tableNameResolver: resolver });
+    expect(multiDdl.some((s) => s.includes('"billing__invoices"'))).toBe(true);
   });
 });

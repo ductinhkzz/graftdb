@@ -43,6 +43,8 @@ import {
   DirectSqliteSink,
   FileBackedDeferredUpdateStore,
   JsonlSink,
+  createSqliteTableNameResolver,
+  synthesizeSqliteDdl,
   SeedScriptSink,
   SqlDumpSink,
   SqliteSourceAdapter,
@@ -759,19 +761,6 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       return;
     }
 
-    if (
-      parsed.data.format === 'direct-sqlite' &&
-      (options.dialect !== 'sqlite' || options.sourcePath === undefined)
-    ) {
-      sendError(
-        res,
-        400,
-        'FORMAT_NOT_SUPPORTED',
-        'Format "direct-sqlite" is only supported when Studio is connected to a SQLite source.',
-      );
-      return;
-    }
-
     const allowedSecretEnvName = currentConfig?.secretEnv ?? options.secretEnvName;
     if (parsed.data.config.secretEnv !== allowedSecretEnvName) {
       sendError(
@@ -844,6 +833,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     const spillStore = new FileBackedDeferredUpdateStore(10_000);
     try {
       let ddlStatements: readonly string[] | undefined;
+      let sqliteTableNameResolver: ((tableId: TableId) => string) | undefined;
       if (
         options.source instanceof SqliteSourceAdapter &&
         (parsed.data.includeDdl || parsed.data.format === 'direct-sqlite')
@@ -859,6 +849,21 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
           return;
         }
         ddlStatements = ddlRes.value;
+      } else if (options.dialect !== 'sqlite' && parsed.data.format === 'direct-sqlite') {
+        const stateRes = await ensureState(false, abortController.signal);
+        if (!stateRes.ok) {
+          writeSseEvent(res, {
+            type: 'error',
+            jobId,
+            code: stateRes.error.code,
+            message: stateRes.error.message,
+          });
+          return;
+        }
+        sqliteTableNameResolver = createSqliteTableNameResolver(stateRes.value.schema);
+        ddlStatements = synthesizeSqliteDdl(stateRes.value.schema, {
+          tableNameResolver: sqliteTableNameResolver,
+        });
       }
 
       let serialColumns: readonly SerialColumnRef[] | undefined;
@@ -901,9 +906,14 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
           break;
         case 'direct-sqlite':
           sink = new DirectSqliteSink({
-            sourcePath: options.sourcePath ?? '',
+            ...(options.dialect === 'sqlite' && options.sourcePath !== undefined
+              ? { sourcePath: options.sourcePath }
+              : {}),
             targetPath: resolvedOutPath,
             ...(ddlStatements !== undefined ? { ddlStatements } : {}),
+            ...(sqliteTableNameResolver !== undefined
+              ? { tableNameResolver: sqliteTableNameResolver }
+              : {}),
           });
           break;
       }

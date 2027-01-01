@@ -8,12 +8,16 @@ import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
 import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   DirectPostgresSink,
+  DirectSqliteSink,
   JsonlArtifactVerifier,
   PostgresDbVerifier,
   PostgresSourceAdapter,
   SeedScriptSink,
   SqlDumpSink,
+  SqliteDbVerifier,
+  createSqliteTableNameResolver,
   nodeHmacSha256,
+  synthesizeSqliteDdl,
 } from '../src/index.js';
 
 const PG_URL = process.env['GRAFTDB_TEST_PG_URL'];
@@ -351,5 +355,200 @@ describe.runIf(Boolean(PG_URL))('PostgreSQL 17 live integration suite', () => {
     );
     expect(verifySeed.ok).toBe(true);
     if (verifySeed.ok) expect(verifySeed.value.passed).toBe(true);
+  });
+
+  it('verifies P0/P1 real-world PG 17 features: native arrays, email_verified_at, multi-schema, partitioned tables, ALWAYS IDENTITY, json_mask, PG->SQLite, --where & repeatable truncate', async () => {
+    const p1Db = 'graft_p1_features';
+    const p1SourceUrl = replaceDatabaseName(sourceUrl, p1Db);
+    const p1TargetDb = 'graft_p1_target';
+    const p1TargetUrl = replaceDatabaseName(sourceUrl, p1TargetDb);
+    const adminPool = new Pool({ connectionString: sourceUrl, max: 1 });
+    try {
+      await adminPool.query(`DROP DATABASE IF EXISTS ${p1Db} WITH (FORCE)`);
+      await adminPool.query(`CREATE DATABASE ${p1Db}`);
+      await adminPool.query(`DROP DATABASE IF EXISTS ${p1TargetDb} WITH (FORCE)`);
+      await adminPool.query(`CREATE DATABASE ${p1TargetDb}`);
+    } finally {
+      await adminPool.end();
+    }
+
+    const p1Ddl = `
+      CREATE SCHEMA billing;
+      CREATE TABLE public.accounts (
+        id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        email_verified_at TIMESTAMPTZ,
+        tags TEXT[] NOT NULL DEFAULT '{}',
+        metadata JSONB NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE TABLE billing.invoices (
+        id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES public.accounts(id),
+        status TEXT NOT NULL,
+        amount_cents INTEGER NOT NULL
+      );
+      CREATE TABLE public.events (
+        id INTEGER NOT NULL,
+        created_at DATE NOT NULL,
+        payload TEXT NOT NULL,
+        PRIMARY KEY (id, created_at)
+      ) PARTITION BY RANGE (created_at);
+      CREATE TABLE public.events_2026 PARTITION OF public.events
+        FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+    `;
+    const setupSource = new Pool({ connectionString: p1SourceUrl, max: 1 });
+    const setupTarget = new Pool({ connectionString: p1TargetUrl, max: 1 });
+    try {
+      await setupSource.query(p1Ddl);
+      await setupTarget.query(p1Ddl);
+      await setupSource.query(`
+        INSERT INTO public.accounts (email, email_verified_at, tags, metadata) VALUES
+          ('pg.p1.alice@example.test', '2026-05-01T12:00:00Z', ARRAY['vip','beta'], '{"tier":"pro","customer":{"email":"nested.alice@example.test","phone":"+15559990001"}}'::jsonb),
+          ('pg.p1.bob@example.test', NULL, ARRAY['free'], '{"tier":"free","customer":{"email":"nested.bob@example.test"}}'::jsonb);
+        INSERT INTO billing.invoices (account_id, status, amount_cents) VALUES
+          (1, 'failed', 9900),
+          (2, 'paid', 2900);
+        INSERT INTO public.events (id, created_at, payload) VALUES
+          (1, '2026-06-15', 'signup');
+      `);
+    } finally {
+      await setupSource.end();
+      await setupTarget.end();
+    }
+
+    const secret = Buffer.from('pg17-p1-evidence-secret', 'utf8');
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'postgres',
+      schemas: ['public', 'billing'],
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      targets: [
+        { mode: 'sample', table: 'billing.invoices', limit: 10, where: "status = 'failed'" },
+        { mode: 'full', table: 'public.events' },
+      ],
+      pii: [
+        {
+          table: 'public.accounts',
+          column: 'metadata',
+          transformer: 'json_mask',
+          jsonPaths: [
+            { path: '$.customer.email', transformer: 'email' },
+            { path: '$..phone', transformer: 'phone' },
+          ],
+        },
+      ],
+    });
+    expect(cfg.ok, cfg.ok ? '' : JSON.stringify(cfg.error)).toBe(true);
+    if (!cfg.ok) return;
+
+    const source = new PostgresSourceAdapter(p1SourceUrl, ['public', 'billing']);
+    const sqliteOut = join(tempDir, 'pg-to-sqlite-sandbox.sqlite');
+    try {
+      const schemaRes = await source.introspector.introspect(
+        { includeSchemas: ['public', 'billing'] },
+        new AbortController().signal,
+      );
+      expect(schemaRes.ok).toBe(true);
+      if (!schemaRes.ok) return;
+      // Partitioned parent table visible, child partition hidden
+      const tableIds = schemaRes.value.tables.map((t) => t.id);
+      expect(tableIds).toContain('public.events');
+      expect(tableIds).toContain('billing.invoices');
+      expect(tableIds).not.toContain('public.events_2026');
+
+      const alwaysTables = new Set(
+        schemaRes.value.tables
+          .filter((t) => t.columns.some((c) => c.isGeneratedAlwaysIdentity === true))
+          .map((t) => t.id),
+      );
+      expect(alwaysTables.has('public.accounts' as never)).toBe(true);
+      const serials = await source.readSerialColumns(new AbortController().signal);
+      if (!serials.ok) throw new Error(serials.error.message);
+
+      // Run direct PG pull TWICE with truncate: true + OVERRIDING SYSTEM VALUE
+      const runDirectPg = () =>
+        executePull(
+          {
+            source,
+            sink: new DirectPostgresSink({
+              sourceUrl: p1SourceUrl,
+              targetUrl: p1TargetUrl,
+              serialColumns: serials.value,
+              overridingSystemValueTables: alwaysTables,
+              truncate: true,
+            }),
+            hmacSha256: nodeHmacSha256,
+          },
+          { config: cfg.value, format: 'direct-postgres', secretBytes: secret },
+          new AbortController().signal,
+        );
+      const firstRun = await runDirectPg();
+      expect(firstRun.ok, firstRun.ok ? '' : JSON.stringify(firstRun.error)).toBe(true);
+      const secondRun = await runDirectPg();
+      expect(secondRun.ok, secondRun.ok ? '' : JSON.stringify(secondRun.error)).toBe(true);
+
+      // Cross-dialect PG 17 -> Local SQLite sandbox
+      const resolver = createSqliteTableNameResolver(schemaRes.value);
+      const ddl = synthesizeSqliteDdl(schemaRes.value, { tableNameResolver: resolver });
+      const sqliteRes = await executePull(
+        {
+          source,
+          sink: new DirectSqliteSink({
+            sourcePath: p1SourceUrl,
+            targetPath: sqliteOut,
+            ddlStatements: ddl,
+            tableNameResolver: resolver,
+          }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'direct-sqlite', secretBytes: secret },
+        new AbortController().signal,
+      );
+      expect(sqliteRes.ok, sqliteRes.ok ? '' : JSON.stringify(sqliteRes.error)).toBe(true);
+    } finally {
+      await source.close();
+    }
+
+    // Verify PG target: zero canaries (both top-level & nested JSONB), intact tags, tier, and email_verified_at!
+    const pgCheckPool = new Pool({ connectionString: p1TargetUrl, max: 1 });
+    try {
+      const acc = await pgCheckPool.query(
+        'SELECT email, email_verified_at, tags, metadata FROM public.accounts',
+      );
+      expect(acc.rows).toHaveLength(1);
+      expect(acc.rows[0]?.email_verified_at).toBeInstanceOf(Date);
+      expect(acc.rows[0]?.tags).toEqual(['vip', 'beta']);
+      expect(acc.rows[0]?.metadata?.tier).toBe('pro');
+      expect(JSON.stringify(acc.rows[0]?.metadata)).not.toContain('nested.alice@example.test');
+      expect(JSON.stringify(acc.rows[0]?.metadata)).not.toContain('+15559990001');
+      const inv = await pgCheckPool.query('SELECT status FROM billing.invoices');
+      expect(inv.rows).toHaveLength(1);
+      expect(inv.rows[0]?.status).toBe('failed');
+    } finally {
+      await pgCheckPool.end();
+    }
+
+    const verifyPg = await verifyArtifact(
+      { verifier: new PostgresDbVerifier(p1TargetUrl, ['public', 'billing']) },
+      {
+        targetKind: 'postgres',
+        canaries: ['pg.p1.alice@example.test', 'nested.alice@example.test', '+15559990001'],
+      },
+      new AbortController().signal,
+    );
+    expect(verifyPg.ok).toBe(true);
+    if (verifyPg.ok) expect(verifyPg.value.passed).toBe(true);
+
+    const verifySqlite = await verifyArtifact(
+      { verifier: new SqliteDbVerifier(sqliteOut) },
+      {
+        targetKind: 'sqlite',
+        canaries: ['pg.p1.alice@example.test', 'nested.alice@example.test', '+15559990001'],
+      },
+      new AbortController().signal,
+    );
+    expect(verifySqlite.ok).toBe(true);
+    if (verifySqlite.ok) expect(verifySqlite.value.passed).toBe(true);
   });
 });

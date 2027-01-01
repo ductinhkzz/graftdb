@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   parseGraftConfig,
+  parseWhereExpression,
   type DialectKind,
   type ExportFormat,
   type GraftConfig,
@@ -23,9 +24,11 @@ import {
   SeedScriptSink,
   SqlDumpSink,
   SqliteSourceAdapter,
+  createSqliteTableNameResolver,
   loadGraftConfigFile,
   nodeHmacSha256,
   parseMysqlDatabaseName,
+  synthesizeSqliteDdl,
   validateMysqlTargetSafety,
   validatePostgresTargetSafety,
   validateSqliteTargetSafety,
@@ -125,6 +128,8 @@ export async function runPullCommand(
         framework: { type: 'string'; default: 'generic' };
         config: { type: 'string' };
         target: { type: 'string'; multiple: true };
+        where: { type: 'string' };
+        truncate: { type: 'boolean'; default: false };
         'secret-env': { type: 'string'; default: 'GRAFTDB_SECRET' };
         'ephemeral-secret': { type: 'boolean'; default: false };
         'env-file': { type: 'string' };
@@ -152,6 +157,8 @@ export async function runPullCommand(
         framework: { type: 'string', default: 'generic' },
         config: { type: 'string' },
         target: { type: 'string', multiple: true },
+        where: { type: 'string' },
+        truncate: { type: 'boolean', default: false },
         'secret-env': { type: 'string', default: 'GRAFTDB_SECRET' },
         'ephemeral-secret': { type: 'boolean', default: false },
         'env-file': { type: 'string' },
@@ -228,6 +235,24 @@ export async function runPullCommand(
         return 2;
       }
       targets.push(target);
+    }
+    if (parsed.values.where !== undefined) {
+      if (targets.length !== 1 || targets[0] === undefined) {
+        io.stderr(
+          'Error: --where requires exactly one --target table (use graftdb.yaml for multiple filtered targets).\n',
+        );
+        return 2;
+      }
+      const whereRes = parseWhereExpression(parsed.values.where);
+      if (!whereRes.ok) {
+        io.stderr(formatGraftError(whereRes.error));
+        return 2;
+      }
+      const firstTarget = targets[0];
+      targets[0] =
+        firstTarget.mode === 'sample'
+          ? { ...firstTarget, where: whereRes.value }
+          : { mode: 'sample', table: firstTarget.table, limit: 50_000, where: whereRes.value };
     }
     const inferredDialect: DialectKind =
       parsed.values.dialect === 'postgres' ||
@@ -344,7 +369,7 @@ export async function runPullCommand(
     return 1;
   }
 
-  if (format === 'direct-sqlite') {
+  if (format === 'direct-sqlite' && !isNetworkSource) {
     const safety = validateSqliteTargetSafety(sourcePath, outPath);
     if (!safety.ok) {
       io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
@@ -375,6 +400,7 @@ export async function runPullCommand(
 
   try {
     let ddlStatements: readonly string[] | undefined;
+    let sqliteTableNameResolver: ((tableId: TableId) => string) | undefined;
     if (sqliteSource !== null && (parsed.values['include-ddl'] || format === 'direct-sqlite')) {
       const ddlRes = await sqliteSource.readSourceDdl();
       if (!ddlRes.ok) {
@@ -410,6 +436,21 @@ export async function runPullCommand(
       }
     }
 
+    if (isNetworkSource && format === 'direct-sqlite') {
+      const schemaRes = await source.introspector.introspect(
+        schemas !== undefined ? { includeSchemas: schemas } : {},
+        signal,
+      );
+      if (!schemaRes.ok) {
+        io.stderr(formatGraftError(schemaRes.error));
+        return 1;
+      }
+      sqliteTableNameResolver = createSqliteTableNameResolver(schemaRes.value);
+      ddlStatements = synthesizeSqliteDdl(schemaRes.value, {
+        tableNameResolver: sqliteTableNameResolver,
+      });
+    }
+
     let sink: ExportSink;
     switch (format) {
       case 'sql':
@@ -429,9 +470,13 @@ export async function runPullCommand(
         break;
       case 'direct-sqlite':
         sink = new DirectSqliteSink({
-          sourcePath,
+          ...(isNetworkSource ? {} : { sourcePath }),
           targetPath: outPath,
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
+          ...(sqliteTableNameResolver !== undefined
+            ? { tableNameResolver: sqliteTableNameResolver }
+            : {}),
+          ...(parsed.values.truncate ? { truncate: true } : {}),
         });
         break;
       case 'direct-postgres':
@@ -445,6 +490,7 @@ export async function runPullCommand(
           allowRemoteTarget: parsed.values['allow-remote-target'],
           ...(serialColumns !== undefined ? { serialColumns } : {}),
           ...(overridingSystemValueTables !== undefined ? { overridingSystemValueTables } : {}),
+          ...(parsed.values.truncate ? { truncate: true } : {}),
         });
         break;
       case 'direct-mysql':
@@ -456,6 +502,7 @@ export async function runPullCommand(
           sourceUrl: sourcePath,
           targetUrl: mysqlTargetUrl,
           allowRemoteTarget: parsed.values['allow-remote-target'],
+          ...(parsed.values.truncate ? { truncate: true } : {}),
         });
         break;
     }

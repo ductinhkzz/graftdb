@@ -37,6 +37,7 @@ export interface DirectPostgresSinkOptions {
   readonly allowRemoteTarget?: boolean;
   readonly serialColumns?: readonly SerialColumnRef[];
   readonly overridingSystemValueTables?: ReadonlySet<TableId>;
+  readonly truncate?: boolean;
 }
 
 /**
@@ -53,7 +54,7 @@ export class DirectPostgresSink implements ExportSink {
   constructor(private readonly options: DirectPostgresSinkOptions) {}
 
   async begin(
-    _insertionOrder: readonly TableId[],
+    insertionOrder: readonly TableId[],
     signal: AbortSignalLike,
     beginOptions?: SinkBeginOptions,
   ): Promise<void> {
@@ -83,6 +84,10 @@ export class DirectPostgresSink implements ExportSink {
       }
       if (this.hasDeferrableCycles) {
         await client.query('SET CONSTRAINTS ALL DEFERRED');
+      }
+      if (this.options.truncate && insertionOrder.length > 0) {
+        const quotedTables = insertionOrder.toReversed().map(quotePgTable).join(', ');
+        await client.query(`TRUNCATE TABLE ${quotedTables} CASCADE`);
       }
     } catch (error) {
       await this.abort(error);

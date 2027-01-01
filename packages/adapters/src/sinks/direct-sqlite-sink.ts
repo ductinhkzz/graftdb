@@ -38,9 +38,16 @@ function toSqliteParam(value: CellValue): SQLInputValue {
 }
 
 export interface DirectSqliteSinkOptions {
-  readonly sourcePath: string;
+  readonly sourcePath?: string;
   readonly targetPath: string;
   readonly ddlStatements?: readonly string[];
+  readonly tableNameResolver?: (tableId: TableId) => string;
+  readonly truncate?: boolean;
+}
+
+function isNetworkSourceUrl(sourcePath: string | undefined): boolean {
+  if (sourcePath === undefined) return false;
+  return /^postgres(ql)?:\/\//i.test(sourcePath) || /^mysql2?:\/\//i.test(sourcePath);
 }
 
 /**
@@ -92,11 +99,14 @@ export class DirectSqliteSink implements ExportSink {
   private db: DatabaseSync | null = null;
   private inTransaction = false;
   private disabledFkChecks = false;
+  private readonly resolveTableName: (tableId: TableId) => string;
 
-  constructor(private readonly options: DirectSqliteSinkOptions) {}
+  constructor(private readonly options: DirectSqliteSinkOptions) {
+    this.resolveTableName = options.tableNameResolver ?? stripSchemaPrefix;
+  }
 
   async begin(
-    _insertionOrder: readonly TableId[],
+    insertionOrder: readonly TableId[],
     signal: AbortSignalLike,
     beginOptions?: SinkBeginOptions,
   ): Promise<void> {
@@ -104,15 +114,18 @@ export class DirectSqliteSink implements ExportSink {
       throw new Error('Direct SQLite export cancelled before begin');
     }
 
-    const safety = validateSqliteTargetSafety(this.options.sourcePath, this.options.targetPath);
-    if (!safety.ok) {
-      throw new Error(safety.error.message);
+    if (this.options.sourcePath !== undefined && !isNetworkSourceUrl(this.options.sourcePath)) {
+      const safety = validateSqliteTargetSafety(this.options.sourcePath, this.options.targetPath);
+      if (!safety.ok) {
+        throw new Error(safety.error.message);
+      }
     }
 
     const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
     const db = new DatabaseSyncCtor(this.options.targetPath);
     this.db = db;
     try {
+      let existingTableNames = new Set<string>();
       if (this.options.ddlStatements !== undefined && this.options.ddlStatements.length > 0) {
         db.exec('PRAGMA foreign_keys = ON;');
         const existingRows = db
@@ -120,7 +133,14 @@ export class DirectSqliteSink implements ExportSink {
             `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
           )
           .all();
-        if (existingRows.length === 0) {
+        existingTableNames = new Set(
+          existingRows
+            .map((r) =>
+              typeof r === 'object' && r !== null ? new Map(Object.entries(r)).get('name') : null,
+            )
+            .filter((n): n is string => typeof n === 'string'),
+        );
+        if (existingTableNames.size === 0) {
           for (const stmt of this.options.ddlStatements) {
             db.exec(stmt);
           }
@@ -128,9 +148,43 @@ export class DirectSqliteSink implements ExportSink {
       }
 
       this.disabledFkChecks = beginOptions?.disableFkChecks ?? false;
-      db.exec(this.disabledFkChecks ? 'PRAGMA foreign_keys = OFF;' : 'PRAGMA foreign_keys = ON;');
+      db.exec(
+        this.disabledFkChecks || this.options.truncate
+          ? 'PRAGMA foreign_keys = OFF;'
+          : 'PRAGMA foreign_keys = ON;',
+      );
       db.exec('BEGIN TRANSACTION;');
       this.inTransaction = true;
+
+      if (this.options.truncate && insertionOrder.length > 0) {
+        const allTables =
+          existingTableNames.size > 0
+            ? existingTableNames
+            : new Set(
+                db
+                  .prepare(
+                    `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+                  )
+                  .all()
+                  .map((r) =>
+                    typeof r === 'object' && r !== null
+                      ? new Map(Object.entries(r)).get('name')
+                      : null,
+                  )
+                  .filter((n): n is string => typeof n === 'string'),
+              );
+        for (let i = insertionOrder.length - 1; i >= 0; i -= 1) {
+          const tableId = insertionOrder[i];
+          if (tableId === undefined) continue;
+          const tableName = this.resolveTableName(tableId);
+          if (allTables.has(tableName)) {
+            db.exec(`DELETE FROM ${quoteSqliteIdentifier(tableName)};`);
+          }
+        }
+        if (!this.disabledFkChecks) {
+          db.exec('PRAGMA foreign_keys = ON;');
+        }
+      }
     } catch (error) {
       await this.abort(error);
       throw error;
@@ -149,7 +203,7 @@ export class DirectSqliteSink implements ExportSink {
     const db = this.db;
     if (db === null || rows.length === 0) return;
 
-    const quotedTable = quoteSqliteIdentifier(stripSchemaPrefix(table));
+    const quotedTable = quoteSqliteIdentifier(this.resolveTableName(table));
     const quotedCols = columns.map(quoteSqliteIdentifier).join(', ');
     const placeholders = columns.map(() => '?').join(', ');
     const stmt = db.prepare(`INSERT INTO ${quotedTable} (${quotedCols}) VALUES (${placeholders})`);
@@ -171,7 +225,7 @@ export class DirectSqliteSink implements ExportSink {
       if (signal.aborted) {
         throw new Error('Direct SQLite export cancelled during deferred updates');
       }
-      const quotedTable = quoteSqliteIdentifier(stripSchemaPrefix(record.table));
+      const quotedTable = quoteSqliteIdentifier(this.resolveTableName(record.table));
       const fkEntries = Object.entries(record.fkUpdates);
       const setSql = fkEntries.map(([col]) => `${quoteSqliteIdentifier(col)} = ?`).join(', ');
       const whereSql = record.pkColumns

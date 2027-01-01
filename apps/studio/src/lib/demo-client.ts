@@ -907,6 +907,8 @@ function applyTransformer(
       return `[REDACTED:${hash.slice(0, 6)}]`;
     case 'constant':
       return '[CONSTANT]';
+    case 'json_mask':
+      return value;
   }
 }
 

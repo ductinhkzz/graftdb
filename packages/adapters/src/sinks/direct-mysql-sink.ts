@@ -36,6 +36,7 @@ export interface DirectMysqlSinkOptions {
   readonly sourceUrl: string;
   readonly targetUrl: string;
   readonly allowRemoteTarget?: boolean;
+  readonly truncate?: boolean;
 }
 
 /**
@@ -85,6 +86,23 @@ export class DirectMysqlSink implements ExportSink {
       if (beginOptions?.disableFkChecks) {
         await connection.query('SET FOREIGN_KEY_CHECKS = 0');
         this.disabledFkChecks = true;
+      }
+      if (this.options.truncate && insertionOrder.length > 0) {
+        if (!this.disabledFkChecks) {
+          await connection.query('SET FOREIGN_KEY_CHECKS = 0');
+        }
+        await insertionOrder.toReversed().reduce<Promise<void>>(
+          (chain, tableId) =>
+            chain.then(async () => {
+              await connection.query(
+                `DELETE FROM ${quoteMysqlTableQualified(tableId, this.qualifySchema)}`,
+              );
+            }),
+          Promise.resolve(),
+        );
+        if (!this.disabledFkChecks) {
+          await connection.query('SET FOREIGN_KEY_CHECKS = 1');
+        }
       }
     } catch (error) {
       await this.abort(error);

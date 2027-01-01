@@ -6,6 +6,7 @@ import {
   type ColumnName,
   type DomainKey,
   type FkEquivalenceClass,
+  type JsonPathRule,
   type PiiCategory,
   type PiiFinding,
   type PiiRule,
@@ -24,6 +25,7 @@ import {
   STREETS_V1,
   pickStreetSuffix,
 } from './dictionaries-v1.js';
+import { applyJsonMaskRules } from './json-masker.js';
 
 const HEX_DIGITS = '0123456789abcdef';
 
@@ -303,7 +305,7 @@ function buildSyntheticCard(digest: Uint8Array, maxLength: number | null): strin
 function createTransformerRegistry(
   getSubkey: (domainKey: DomainKey) => Uint8Array,
 ): Record<PiiTransformerId, PiiTransformer> {
-  return {
+  const registry: Record<PiiTransformerId, PiiTransformer> = {
     email: {
       id: 'email',
       transform: (input, ctx) =>
@@ -445,7 +447,40 @@ function createTransformerRegistry(
       id: 'preserve',
       transform: (input) => input,
     },
+    json_mask: {
+      id: 'json_mask',
+      transform: (input, ctx) => {
+        const rules = ctx.jsonPaths;
+        if (rules === undefined || rules.length === 0) return input;
+        const maskLeaf = (leaf: Exclude<CellValue, null>, rule: JsonPathRule): CellValue => {
+          const leafTransformer = registry[rule.transformer];
+          const scopedDomain = makeDomainKey(ctx.table, asColumnName(`${ctx.column}:${rule.path}`));
+          return leafTransformer.transform(leaf, {
+            domainKey: scopedDomain,
+            table: ctx.table,
+            column: ctx.column,
+            maxLength: null,
+            isUnique: false,
+            ...(rule.value !== undefined ? { constantValue: rule.value } : {}),
+            hmacSha256: ctx.hmacSha256,
+          });
+        };
+        if (typeof input === 'object' && !(input instanceof Uint8Array) && 'json' in input) {
+          return { json: applyJsonMaskRules(input.json, rules, maskLeaf) };
+        }
+        if (typeof input === 'string') {
+          try {
+            const parsed: unknown = JSON.parse(input);
+            return JSON.stringify(applyJsonMaskRules(parsed, rules, maskLeaf));
+          } catch {
+            return input;
+          }
+        }
+        return input;
+      },
+    },
   };
+  return registry;
 }
 
 const CATEGORY_TO_TRANSFORMER: Record<PiiCategory, PiiTransformerId> = {
@@ -470,6 +505,7 @@ interface ResolvedColumnPlan {
   readonly maxLength: number | null;
   readonly isUnique: boolean;
   readonly constantValue?: string;
+  readonly jsonPaths?: readonly JsonPathRule[];
 }
 
 export interface CreatePseudonymizerOptions {
@@ -562,6 +598,7 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
   const chosenByKey = new Map<DomainKey, PiiTransformerId>();
   const explicitByKey = new Map<DomainKey, PiiTransformerId>();
   const constantValueByKey = new Map<DomainKey, string>();
+  const jsonPathsByKey = new Map<DomainKey, readonly JsonPathRule[]>();
   const warnings: string[] = [];
 
   if (autoAnonymize) {
@@ -598,11 +635,17 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
     if (rule.transformer === 'constant' && rule.value !== undefined) {
       constantValueByKey.set(key, rule.value);
     }
+    if (rule.transformer === 'json_mask' && rule.jsonPaths !== undefined) {
+      jsonPathsByKey.set(key, rule.jsonPaths);
+    }
     const canonical = memberToCanonical.get(key);
     if (canonical !== undefined) {
       chosenByKey.set(canonical, rule.transformer);
       if (rule.transformer === 'constant' && rule.value !== undefined) {
         constantValueByKey.set(canonical, rule.value);
+      }
+      if (rule.transformer === 'json_mask' && rule.jsonPaths !== undefined) {
+        jsonPathsByKey.set(canonical, rule.jsonPaths);
       }
     }
   }
@@ -662,6 +705,7 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
       : (maxLengthByKey.get(key) ?? null);
     const isUnique = classIsUnique.get(domainKey) ?? isUniqueByKey.get(key) ?? false;
     const constantValue = constantValueByKey.get(key) ?? constantValueByKey.get(domainKey);
+    const jsonPaths = jsonPathsByKey.get(key) ?? jsonPathsByKey.get(domainKey);
 
     tablePlans.set(colName, {
       domainKey,
@@ -669,6 +713,7 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
       maxLength,
       isUnique,
       ...(constantValue !== undefined ? { constantValue } : {}),
+      ...(jsonPaths !== undefined ? { jsonPaths } : {}),
     });
     anonymizedColumns.push(key);
   }
@@ -687,6 +732,7 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
       maxLength: plan.maxLength,
       isUnique: plan.isUnique,
       ...(plan.constantValue !== undefined ? { constantValue: plan.constantValue } : {}),
+      ...(plan.jsonPaths !== undefined ? { jsonPaths: plan.jsonPaths } : {}),
       hmacSha256: options.hmacSha256,
     });
   }
