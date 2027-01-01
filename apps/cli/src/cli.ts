@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { runDemoCommand } from './commands/demo.js';
 import { runInitCommand } from './commands/init.js';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
+import { runMcpCommand } from './commands/mcp.js';
 import { runPullCommand } from './commands/pull.js';
 import { runStudioCommand } from './commands/studio.js';
 import { runVerifyCommand } from './commands/verify.js';
@@ -34,6 +35,7 @@ Usage:
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb verify  --kind <sqlite|postgres|mysql|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
   graftdb studio  [--db <path|url> | --db-env <ENV_VAR> | --demo] [options]
+  graftdb mcp     [--config <graftdb.yaml> | --db <path|url> | --demo] [options]
 
 Demo Options:
   --studio                             Launch interactive GraftDB Studio on built-in synthetic SaaS DB
@@ -118,6 +120,15 @@ Studio Options:
   --out-dir <dir>                      Allowed output directory for Studio pulls (default: cwd)
   --no-open                            Do not auto-open the system browser
 
+MCP Options (AI Coding Agent Safe Sandbox — stdio JSON-RPC 2.0):
+  --config <graftdb.yaml>              Declarative config file (auto-loads ./graftdb.yaml if present)
+  --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
+  --db-env <ENV_VAR>                   Read source DB URL/path from env var
+  --demo                               Run MCP server on built-in synthetic SaaS demo DB
+  --sandbox <path>                     Persist verified SQLite sandbox at a specific path
+  --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
+  --ephemeral-secret                   Generate a one-off session secret if unset
+
 General Options:
   -h, --help                           Show this help message
   -v, --version                        Show version
@@ -158,6 +169,9 @@ export async function runCli(
   }
   if (command === 'studio') {
     return runStudioCommand(rest, signal, io, env);
+  }
+  if (command === 'mcp') {
+    return runMcpCommand(rest, signal, io, env, VERSION);
   }
 
   io.stderr(`Unknown command: ${command}\n\n${HELP_TEXT}`);
