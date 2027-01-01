@@ -26,6 +26,6 @@ describe('graftdb CLI symlink entrypoint', () => {
       encoding: 'utf8',
     });
 
-    expect(output).toBe('0.1.2\n');
+    expect(output).toBe('0.1.1\n');
   });
 });
