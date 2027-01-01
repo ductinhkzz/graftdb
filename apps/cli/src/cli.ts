@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
 import { runStudioCommand } from './commands/studio.js';
 import { runVerifyCommand } from './commands/verify.js';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 
@@ -100,8 +101,16 @@ export async function runCli(
   return 2;
 }
 
-const isDirectEntry =
-  process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+function isDirectEntryInvocation(entryArg: string | undefined, moduleUrl: string): boolean {
+  if (entryArg === undefined) return false;
+  try {
+    return moduleUrl === pathToFileURL(realpathSync(entryArg)).href;
+  } catch {
+    return moduleUrl === pathToFileURL(entryArg).href;
+  }
+}
+
+const isDirectEntry = isDirectEntryInvocation(process.argv[1], import.meta.url);
 
 if (isDirectEntry) {
   const controller = new AbortController();

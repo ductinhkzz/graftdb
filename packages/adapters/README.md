@@ -1,0 +1,24 @@
+# `@graftdb/adapters`
+
+SQLite (`node:sqlite`) and PostgreSQL (`pg` + `pg-cursor`) read-only introspectors, pinned snapshot sessions, streaming export sinks (`sql`, `jsonl`, `ts-seed`, `sqlite`, `postgres`), comment-preserving YAML config writer, disk-backed deferred update spill store, and artifact verifiers for [GraftDB](https://github.com/ductinhkzz/graftdb).
+
+## Install
+
+```bash
+npm install @graftdb/adapters
+```
+
+Requires **Node.js >= 22.5.0**.
+
+For the CLI and local-first Visual Studio, install [`graftdb`](https://www.npmjs.com/package/graftdb) instead:
+
+```bash
+npx graftdb --help
+```
+
+## Documentation
+
+- [GraftDB Repository](https://github.com/ductinhkzz/graftdb)
+- [Security Policy](https://github.com/ductinhkzz/graftdb/blob/main/SECURITY.md)
+- [Architecture](https://github.com/ductinhkzz/graftdb/blob/main/ARCHITECTURE.md)
+- [License (MIT)](https://github.com/ductinhkzz/graftdb/blob/main/LICENSE)

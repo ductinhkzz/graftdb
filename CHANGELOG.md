@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2027-01-01
+
+### Fixed
+
+- **CLI (`graftdb`):** Resolve symlinks via `realpathSync` before matching `import.meta.url` against `process.argv[1]` so `npx graftdb`, `node_modules/.bin/graftdb`, and global npm bin installs execute cleanly instead of exiting silently.
+
+### Added
+
+- Package-scoped `README.md` documentation and public `publishConfig` (`access: "public"`) for `graftdb`, `@graftdb/contracts`, `@graftdb/core`, and `@graftdb/adapters`.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added

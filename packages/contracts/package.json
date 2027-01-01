@@ -1,6 +1,6 @@
 {
   "name": "@graftdb/contracts",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Canonical schema IR, Zod config schemas, Filter AST, and DTOs for GraftDB",
   "keywords": [
     "contracts",
@@ -29,6 +29,9 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -b",
