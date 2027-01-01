@@ -20,21 +20,36 @@ GraftDB pulls **small, referentially intact, deterministically anonymized databa
 
 ## Why Developers Switch to GraftDB
 
-| Capability                                           | `pg_dump` + manual script | Hand-written `seed.ts` | Cloud DB branching SaaS |           **GraftDB**           |
-| :--------------------------------------------------- | :-----------------------: | :--------------------: | :---------------------: | :-----------------------------: |
-| **100% local-first (zero cloud upload)**             |            Yes            |          Yes           |           No            |             **Yes**             |
-| **No superuser / `DISABLE TRIGGER ALL` needed**      |            No             |          Yes           |         Depends         |             **Yes**             |
-| **Auto-breaks circular FKs (`orgs ↔ users`)**        |            No             |         Manual         |           N/A           | **Yes (2-phase NULL → UPDATE)** |
-| **Deterministic PII preserving FK joins & `UNIQUE`** |        Custom code        |       Fake data        |      Extra config       |   **Yes (DSU + HMAC-SHA256)**   |
-| **Zero-drift Prisma / Drizzle streaming seeds**      |            No             |     Manual (rots)      |           No            |  **Yes (`--format ts-seed`)**   |
-| **Built-in CI leak gate (canary + SHA-256 check)**   |            No             |           No           |          Rare           |   **Yes (`graftdb verify`)**    |
-| **Visual graph + live Raw vs Anonymized preview**    |            No             |           No           |       Web console       |   **Yes (`graftdb studio`)**    |
+| Capability                                    | Snaplet _(Sunset)_ | Neosync _(Archived)_ | Greenmask _(Go)_ | `pg_anon` _(PG ext)_ | Cloud Branching _(Neon/Supabase)_ |           **GraftDB**           |
+| :-------------------------------------------- | :----------------: | :------------------: | :--------------: | :------------------: | :-------------------------------: | :-----------------------------: |
+| **Maintenance status**                        |     Shut down      |  Read-only archive   |      Active      |        Active        |           Active (SaaS)           |  **Active (MIT, local-first)**  |
+| **Databases**                                 |         PG         |  PG / MySQL / Mongo  | PG (MySQL beta)  |       PG only        |         Vendor-locked PG          |  **PG 17 · MySQL 8+ · SQLite**  |
+| **No superuser / no infra server**            |     Cloud/CLI      | No (Docker/Temporal) |  Yes (1 binary)  |  No (ext/superuser)  |            Cloud only             |   **Yes (1 read-only conn)**    |
+| **FK-intact subsetting + auto cycle break**   |        Yes         |       Partial        |  Yes (PG dump)   |          No          |       Full copy (unmasked)        | **Yes (2-phase NULL → UPDATE)** |
+| **Cross-dialect PG/MySQL → SQLite sandbox**   |         No         |          No          |        No        |          No          |                No                 |   **Yes (`--format sqlite`)**   |
+| **JSON/JSONB nested path masking**            |      Partial       |         Yes          |       Yes        |         Yes          |                No                 |      **Yes (`json_mask`)**      |
+| **Visual DAG + client-side schema import**    |     Web (dead)     |  Web (heavy stack)   |        No        |          No          |           Schema viewer           |  **Yes (Zero-backend Studio)**  |
+| **Auto-wired Prisma / Drizzle seeds**         |      Partial       |          No          |        No        |          No          |                No                 |   **Yes (`--prisma-schema`)**   |
+| **AI agent safe MCP server (verified 0-PII)** |         No         |          No          |        No        |          No          |           Unmasked risk           |     **Yes (`graftdb mcp`)**     |
+| **CI canary + SHA-256 leak gate**             |         No         |       Partial        |     Partial      |          No          |                No                 |   **Yes (`graftdb verify`)**    |
+
+> **Honest note:** If you exclusively run PostgreSQL and want a single Go binary wrapping `pg_dump`/`pg_restore`, [Greenmask](https://github.com/GreenmaskIO/greenmask) is an excellent tool. GraftDB focuses on the **multi-dialect (PG + MySQL 8+ + SQLite), local-first JS/TS & AI-agent workflow**: visual cyclic-FK Studio, zero-glue Prisma/Drizzle seeds, Supabase `auth`+`public` preset, portable PG/MySQL → SQLite sandboxes, and a verified PII-free MCP server.
 
 ---
 
-## Real-World Use Cases (Try Them in 5 Seconds)
+## Real-World Use Cases (Try Them Instantly — Zero Clone Required)
 
-All three recipes run completely offline using built-in synthetic fixtures — clone, build, and execute right now:
+Run the built-in offline demo with cyclic FKs (`organizations ↔ users`) and synthetic SaaS PII right now:
+
+```bash
+# Instant end-to-end pull + anonymize + verify demo (no repo clone, no DB setup)
+npx @ghost-alpha/graftdb demo
+
+# Launch interactive Visual Studio on the built-in demo DB
+npx @ghost-alpha/graftdb studio
+```
+
+You can also clone the repo to run the three standalone recipe scripts:
 
 ### 1. Reproduce a Production Customer Bug in Seconds (Without PII)
 
@@ -73,25 +88,49 @@ pnpm run demo:ci-seed
       known.qa@internal.example
 ```
 
-### 3. Give AI Coding Agents a PII-Free Local Database Sandbox
+### 3. Give AI Coding Agents a Verified PII-Free Database (`graftdb mcp`)
 
-> **Pain:** Letting MCP tools or coding agents query staging/prod risks leaking real customer emails, names, phones, and IPs into prompts.
+> **Pain:** Letting MCP tools or coding agents query staging/prod risks leaking real customer emails, names, phones, and nested JSONB PII into prompts.
+
+```bash
+# Connect Claude Code / Cursor / Codex to a verified PII-free local SQLite sandbox
+claude mcp add graftdb -- npx @ghost-alpha/graftdb mcp --config ./graftdb.yaml
+
+# Or try the MCP server immediately with zero setup
+npx @ghost-alpha/graftdb mcp --demo
+```
+
+- Exposes `graftdb_schema_graph` (metadata only), `graftdb_refresh_sandbox` (pulls from **PostgreSQL, MySQL, or SQLite** into a local SQLite sandbox and **refuses to expose it unless FK + unique + canary verification passes**), and `graftdb_query_sandbox` (strictly read-only SQLite authorizer blocking writes, `ATTACH`, and multi-statements).
+- Also available directly as a CLI recipe:
 
 ```bash
 pnpm run demo:ai-sandbox
 ```
 
-- **Measured result:** Produces a standalone SQLite sandbox certified safe by `graftdb verify --kind sqlite` (`0` FK violations, `0` duplicate unique keys, **`0/1` PII canaries**).
+### 4. Supabase Preset & Cross-Dialect PG/MySQL → Local SQLite Sandbox
 
-### 4. Visually Inspect Cycles, Targets & Live PII Rules (`graftdb studio`)
+```bash
+# Auto-configure public + auth schemas, virtual FK (profiles -> auth.users), JSONB masking, and dev password hash
+npx @ghost-alpha/graftdb init --db-env DATABASE_URL --preset supabase --out ./graftdb.yaml
+
+# Export a 2 MB PII-free SQLite sandbox directly from PostgreSQL or MySQL with safe --where filter
+npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format sqlite --out ./sandbox.sqlite --truncate
+
+# Drop-in Prisma seeds auto-reading ./prisma/schema.prisma (@map, @@map, @@id, DateTime)
+npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format ts-seed --framework prisma --out ./prisma-seed
+```
+
+### 5. Visually Inspect Cycles, Targets & Live PII Rules (`graftdb studio`)
 
 > **Pain:** Editing giant YAML configs blind when debugging a 200-table schema with hidden cycles and PII columns.
 
 ```bash
-npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
+npx @ghost-alpha/graftdb studio
 ```
 
-- Binds strictly to `127.0.0.1`, uses a memory-only 256-bit `#token=` → `X-GraftDB-Token` header (`timingSafeEqual`), renders the topological FK DAG, highlights cyclic SCCs & deferred edges, previews real **Raw vs Anonymized** rows side by side, and saves comment-preserving `graftdb.yaml`.
+- Auto-loads `./graftdb.yaml`, `.env` (`DATABASE_URL`), or launches the built-in synthetic demo DB.
+- Binds strictly to `127.0.0.1`, exchanges `#token=` into an `HttpOnly; SameSite=Strict` session cookie for seamless reloads, renders the topological FK DAG, highlights cyclic SCCs & deferred edges, previews real **Raw vs Anonymized** rows side by side, and saves comment-preserving `graftdb.yaml`.
+- In the hosted browser demo, click **Paste Schema** to drop in your own `schema.prisma` or `CREATE TABLE` SQL DDL and analyze FK cycles & PII risks **100% client-side**.
 
 ---
 
@@ -122,15 +161,15 @@ npx @ghost-alpha/graftdb init --db-env GRAFTDB_SOURCE_URL --sample --out ./graft
 # 1. Inspect SQLite, PostgreSQL, or MySQL (read-only; env vars keep secrets out of shell history)
 npx @ghost-alpha/graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
 
-# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres | mysql)
+# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres | mysql) with safe --where filter & --truncate
 export GRAFTDB_SECRET="replace-with-local-dev-secret"
-npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
+npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --where "status = 'failed'" --include-ddl
 
 # 3. Verify RI, unique constraints, PII canaries & SHA-256 determinism
-npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary "real.user@example.test"
+npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary-file ./canaries.txt
 
-# 4. Open local-first Visual Studio (127.0.0.1 only)
-npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
+# 4. Open local-first Visual Studio (127.0.0.1 only; auto-detects ./graftdb.yaml, .env, or demo DB)
+npx @ghost-alpha/graftdb studio
 ```
 
 ---

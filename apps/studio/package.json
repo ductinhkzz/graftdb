@@ -12,6 +12,7 @@
   "dependencies": {
     "@base-ui/react": "^1.10.0",
     "@ghost-alpha/graftdb-contracts": "workspace:*",
+    "@ghost-alpha/graftdb-core": "workspace:*",
     "@xyflow/react": "^13.1.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

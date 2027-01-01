@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, ExternalLink, Sparkles } from 'lucide-react';
+import { Check, Copy, ExternalLink, FileCode2, Sparkles } from 'lucide-react';
 import type { DialectKind } from '@ghost-alpha/graftdb-contracts';
 import { ToneBadge } from '@/components/tone-badge';
 import { Button } from '@/components/ui/button';
@@ -15,9 +15,16 @@ const CLI_COMMAND = 'npx @ghost-alpha/graftdb studio';
 export interface DemoBannerProps {
   readonly dialect: DialectKind;
   readonly onChangeDialect: (dialect: DialectKind) => void;
+  readonly onOpenImportSchema?: () => void;
+  readonly hasCustomSchema?: boolean;
 }
 
-export function DemoBanner({ dialect, onChangeDialect }: DemoBannerProps) {
+export function DemoBanner({
+  dialect,
+  onChangeDialect,
+  onOpenImportSchema,
+  hasCustomSchema = false,
+}: DemoBannerProps) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -69,6 +76,19 @@ export function DemoBanner({ dialect, onChangeDialect }: DemoBannerProps) {
             </Button>
           ))}
         </div>
+
+        {onOpenImportSchema !== undefined && (
+          <Button
+            type="button"
+            variant={hasCustomSchema ? 'secondary' : 'outline'}
+            size="xs"
+            className="h-5 gap-1 px-2 text-[11px]"
+            onClick={onOpenImportSchema}
+          >
+            <FileCode2 className="size-3" />
+            {hasCustomSchema ? 'Custom Schema' : 'Paste Schema'}
+          </Button>
+        )}
       </div>
 
       <div className="flex items-center gap-1.5">

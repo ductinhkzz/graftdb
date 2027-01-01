@@ -10,6 +10,7 @@ import type {
 } from '@ghost-alpha/graftdb-contracts';
 import { DemoBanner } from '@/components/demo-banner';
 import { HeaderBar } from '@/components/header-bar';
+import { ImportSchemaDialog } from '@/components/import-schema-dialog';
 import { InspectorPanel } from '@/components/inspector-panel';
 import { PullRunnerDialog } from '@/components/pull-runner-dialog';
 import { SchemaCanvas } from '@/components/schema-canvas';
@@ -25,6 +26,7 @@ import {
   setDemoDialect,
 } from '@/lib/api';
 import { buildGraphLayout } from '@/lib/graph-layout';
+import type { ImportedSchemaResult } from '@/lib/schema-importer';
 
 export function App() {
   const [hasFragmentToken] = useState(() => bootstrapSessionToken() !== null);
@@ -44,6 +46,8 @@ export function App() {
 
   const [yamlOpen, setYamlOpen] = useState(false);
   const [pullOpen, setPullOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [hasCustomSchema, setHasCustomSchema] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -173,6 +177,29 @@ export function App() {
     [demoDialect, loadSchema],
   );
 
+  const handleImportCustomSchema = useCallback(
+    async (imported: ImportedSchemaResult) => {
+      const { setCustomDemoSchema } = await import('@/lib/demo-client');
+      setCustomDemoSchema(imported);
+      setHasCustomSchema(true);
+      setSelectedTableId(imported.response.schema.tables[0]?.id ?? null);
+      setPreview(null);
+      setPreviewError(null);
+      await loadSchema(true);
+    },
+    [loadSchema],
+  );
+
+  const handleResetDemoSchema = useCallback(async () => {
+    const { setCustomDemoSchema } = await import('@/lib/demo-client');
+    setCustomDemoSchema(null);
+    setHasCustomSchema(false);
+    setSelectedTableId(null);
+    setPreview(null);
+    setPreviewError(null);
+    await loadSchema(true);
+  }, [loadSchema]);
+
   if (sessionMissing) {
     return (
       <div className="flex h-full items-center justify-center bg-background p-6">
@@ -233,7 +260,12 @@ export function App() {
         />
 
         {IS_DEMO_MODE && (
-          <DemoBanner dialect={demoDialect} onChangeDialect={handleChangeDemoDialect} />
+          <DemoBanner
+            dialect={demoDialect}
+            onChangeDialect={handleChangeDemoDialect}
+            onOpenImportSchema={() => setImportOpen(true)}
+            hasCustomSchema={hasCustomSchema}
+          />
         )}
 
         <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -268,6 +300,17 @@ export function App() {
           configFileName={data.configFileName}
           onSaved={() => void loadSchema(true)}
         />
+
+        {IS_DEMO_MODE && (
+          <ImportSchemaDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            dialect={demoDialect}
+            hasCustomSchema={hasCustomSchema}
+            onImport={(res) => void handleImportCustomSchema(res)}
+            onReset={() => void handleResetDemoSchema()}
+          />
+        )}
 
         <PullRunnerDialog
           open={pullOpen}

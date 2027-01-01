@@ -912,7 +912,18 @@ function applyTransformer(
   }
 }
 
+import type { ImportedSchemaResult } from './schema-importer';
+
+let customDemoSchema: ImportedSchemaResult | null = null;
+
+export function setCustomDemoSchema(next: ImportedSchemaResult | null): void {
+  customDemoSchema = next;
+}
+
 export function demoFetchSchema(dialect: DialectKind): StudioSchemaResponse {
+  if (customDemoSchema !== null) {
+    return customDemoSchema.response;
+  }
   const fixture = buildDemoFixture(dialect);
   return {
     dialect,
@@ -931,8 +942,13 @@ export function demoFetchPreview(
   req: StudioPreviewRequest,
   dialect: DialectKind,
 ): StudioPreviewResponse {
-  const fixture = buildDemoFixture(dialect);
-  const table = fixture.schema.tables.find((t) => t.id === req.table || t.name === req.table);
+  const activeCustom = customDemoSchema;
+  const fixture = activeCustom === null ? buildDemoFixture(dialect) : null;
+  const tables =
+    activeCustom !== null ? activeCustom.response.schema.tables : (fixture?.schema.tables ?? []);
+  const piiFindings =
+    activeCustom !== null ? activeCustom.response.piiFindings : (fixture?.piiFindings ?? []);
+  const table = tables.find((t) => t.id === req.table || t.name === req.table);
   if (table === undefined) {
     throw new Error(`Demo table "${req.table}" not found.`);
   }
@@ -945,7 +961,7 @@ export function demoFetchPreview(
   }
 
   const findingMap = new Map<string, PiiFinding>();
-  for (const finding of fixture.piiFindings) {
+  for (const finding of piiFindings) {
     if (finding.table === table.id) {
       findingMap.set(finding.column, finding);
     }
@@ -970,7 +986,10 @@ export function demoFetchPreview(
     }
   }
 
-  const sourceRows = fixture.tableRows.get(table.id) ?? [];
+  const sourceRows =
+    activeCustom !== null
+      ? (activeCustom.rowsByTable.get(table.id) ?? [])
+      : (fixture?.tableRows.get(table.id) ?? []);
   const limitedRows = sourceRows.slice(0, Math.min(Math.max(req.limit, 1), 20));
   const rows = limitedRows.map((raw) => {
     const anonymized: Record<string, StudioDisplayCell> = { ...raw };
