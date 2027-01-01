@@ -1,6 +1,6 @@
 {
   "name": "@ghost-alpha/graftdb-adapters",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "SQLite and PostgreSQL introspectors, snapshots, streaming export sinks, and verifiers for GraftDB",
   "keywords": [
     "anonymizer",
