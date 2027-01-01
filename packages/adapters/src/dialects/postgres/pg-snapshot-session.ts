@@ -439,7 +439,6 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
         connectionString: this.connectionUrl,
         max: 2,
         types: PG_DETERMINISTIC_TYPES,
-        options: '-c default_transaction_read_only=on -c statement_timeout=60000',
       });
     }
     return this.snapshotPool;
@@ -480,6 +479,7 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
     try {
       client = await this.getPool().connect();
       await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query("SET LOCAL statement_timeout = '60000'");
       return ok(new PostgresReadSnapshotSession(client, this.cachedSchema, this.connectionUrl));
     } catch (error) {
       client?.release();
@@ -497,8 +497,14 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
     if (signal.aborted) {
       return err({ code: 'CANCELLED', message: 'Cancelled reading serial columns' });
     }
+    let client: PoolClient | null = null;
+    let inTx = false;
     try {
-      const res = await this.getPool().query(
+      client = await this.getPool().connect();
+      await client.query('BEGIN READ ONLY');
+      inTx = true;
+      await client.query("SET LOCAL statement_timeout = '30000'");
+      const res = await client.query(
         `SELECT n.nspname AS schema_name, c.relname AS table_name, a.attname AS column_name
          FROM pg_catalog.pg_attribute a
          JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
@@ -534,6 +540,16 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
         code: 'INTROSPECTION',
         message: `Failed to read PostgreSQL serial columns: ${formatError(error, this.connectionUrl)}`,
       });
+    } finally {
+      if (client !== null) {
+        try {
+          if (inTx) {
+            await client.query('ROLLBACK');
+          }
+        } finally {
+          client.release();
+        }
+      }
     }
   }
 

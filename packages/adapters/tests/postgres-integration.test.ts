@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import {
+  asColumnName,
+  makeTableId,
+  parseGraftConfig,
+  type DeferredUpdateRecord,
+} from '@ghost-alpha/graftdb-contracts';
 import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   DirectPostgresSink,
@@ -663,5 +668,122 @@ describe.runIf(Boolean(PG_URL))('PostgreSQL 17 live integration suite', () => {
     );
     expect(verify.ok).toBe(true);
     if (verify.ok) expect(verify.value.passed).toBe(true);
+  });
+
+  it('batches Phase 2 deferred UPDATEs and honors tight maxBatchBytes in DirectPostgresSink', async () => {
+    const batchSrcUrl = replaceDatabaseName(sourceUrl, 'graftdb_batch_src');
+    const batchDstUrl = replaceDatabaseName(sourceUrl, 'graftdb_batch_dst');
+    const admin = new Pool({ connectionString: sourceUrl });
+    try {
+      await admin.query('DROP DATABASE IF EXISTS graftdb_batch_src');
+      await admin.query('DROP DATABASE IF EXISTS graftdb_batch_dst');
+      await admin.query('CREATE DATABASE graftdb_batch_src');
+      await admin.query('CREATE DATABASE graftdb_batch_dst');
+    } finally {
+      await admin.end();
+    }
+
+    const ddl = `
+      CREATE TABLE nodes (
+        id INTEGER PRIMARY KEY,
+        partner_id INTEGER NULL REFERENCES nodes(id) DEFERRABLE INITIALLY IMMEDIATE,
+        note TEXT NOT NULL
+      );
+    `;
+    const setupDst = new Pool({ connectionString: batchDstUrl });
+    try {
+      await setupDst.query(ddl);
+    } finally {
+      await setupDst.end();
+    }
+
+    const nodesTable = makeTableId('public', 'nodes');
+    const cols = [asColumnName('id'), asColumnName('partner_id'), asColumnName('note')];
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      id: i + 1,
+      partner_id: null,
+      note: `payload-${i + 1}-${'z'.repeat(400)}`,
+    }));
+    const deferred: DeferredUpdateRecord[] = [
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [1],
+        fkUpdates: { partner_id: 2 },
+      },
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [2],
+        fkUpdates: { partner_id: 3 },
+      },
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [3],
+        fkUpdates: { partner_id: 4 },
+      },
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [4],
+        fkUpdates: { partner_id: 5 },
+      },
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [5],
+        fkUpdates: { partner_id: 6 },
+      },
+      {
+        table: nodesTable,
+        pkColumns: [asColumnName('id')],
+        pkValues: [6],
+        fkUpdates: { partner_id: 1 },
+      },
+    ];
+
+    const sink = new DirectPostgresSink({
+      sourceUrl: batchSrcUrl,
+      targetUrl: batchDstUrl,
+      maxBatchBytes: 1200,
+    });
+    const signal = new AbortController().signal;
+    await sink.begin([nodesTable], signal, { hasDeferrableCycles: true });
+    await sink.writeTableBatch(nodesTable, cols, rows, signal);
+    await sink.writeDeferredUpdates(
+      (async function* () {
+        for (const rec of deferred) {
+          yield rec;
+        }
+      })(),
+      signal,
+    );
+    await sink.finalize(
+      {
+        format: 'direct-postgres',
+        dialect: 'postgres',
+        totalRows: rows.length,
+        tableRowCounts: { [nodesTable]: rows.length },
+        deferredUpdateCount: deferred.length,
+        insertionOrder: [nodesTable],
+      },
+      signal,
+    );
+
+    const check = new Pool({ connectionString: batchDstUrl });
+    try {
+      const res = await check.query('SELECT id, partner_id FROM nodes ORDER BY id');
+      expect(res.rows).toEqual([
+        { id: 1, partner_id: 2 },
+        { id: 2, partner_id: 3 },
+        { id: 3, partner_id: 4 },
+        { id: 4, partner_id: 5 },
+        { id: 5, partner_id: 6 },
+        { id: 6, partner_id: 1 },
+      ]);
+    } finally {
+      await check.end();
+    }
   });
 });

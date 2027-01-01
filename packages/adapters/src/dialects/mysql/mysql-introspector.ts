@@ -146,9 +146,28 @@ function buildPlaceholders(count: number): string {
   return Array.from({ length: count }, () => '?').join(', ');
 }
 
+export async function setMysqlExecutionTimeout(
+  conn: PoolConnection,
+  timeoutMs: number,
+): Promise<void> {
+  const safeMs = Math.max(0, Math.trunc(timeoutMs));
+  try {
+    await conn.query(`SET SESSION MAX_EXECUTION_TIME = ${safeMs}`);
+  } catch (error) {
+    const record = asRecord(error);
+    const code = readStr(record, 'code');
+    const errno = readNum(record, 'errno');
+    // MariaDB does not expose MySQL's MAX_EXECUTION_TIME session variable.
+    if (code === 'ER_UNKNOWN_SYSTEM_VARIABLE' || errno === 1193) {
+      return;
+    }
+    throw error;
+  }
+}
+
 /**
  * Strictly read-only MySQL 8+ / MariaDB schema introspector powered by `information_schema`.
- * Enforces `SET SESSION TRANSACTION READ ONLY` on every acquired connection.
+ * Enforces `SET SESSION TRANSACTION READ ONLY` and bounded `MAX_EXECUTION_TIME` per connection.
  */
 export class MysqlSchemaIntrospector implements SchemaIntrospector {
   readonly capabilities: DialectCapabilities = MYSQL_CAPABILITIES;
@@ -206,6 +225,7 @@ export class MysqlSchemaIntrospector implements SchemaIntrospector {
     try {
       conn = await this.getPool().getConnection();
       await conn.query('SET SESSION TRANSACTION READ ONLY');
+      await setMysqlExecutionTimeout(conn, 30_000);
 
       const schemas = await this.resolveSchemas(conn, options.includeSchemas);
       if (schemas.length === 0) {
@@ -521,6 +541,7 @@ export class MysqlSchemaIntrospector implements SchemaIntrospector {
     try {
       conn = await this.getPool().getConnection();
       await conn.query('SET SESSION TRANSACTION READ ONLY');
+      await setMysqlExecutionTimeout(conn, 30_000);
       const colList = safeCols.map(quoteMysqlIdentifier).join(', ');
       const [rows] = await conn.query(`SELECT ${colList} FROM ${quoteMysqlTable(table)} LIMIT ?`, [
         clampedLimit,

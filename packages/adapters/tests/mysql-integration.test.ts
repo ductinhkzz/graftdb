@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPool } from 'mysql2/promise';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import {
+  asColumnName,
+  makeTableId,
+  parseGraftConfig,
+  type DeferredUpdateRecord,
+} from '@ghost-alpha/graftdb-contracts';
 import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   DirectMysqlSink,
@@ -408,5 +413,138 @@ describe.runIf(Boolean(MYSQL_URL))('MySQL 8.4 live integration suite', () => {
     );
     expect(verifySqlite.ok).toBe(true);
     if (verifySqlite.ok) expect(verifySqlite.value.passed).toBe(true);
+  });
+
+  it('batches MySQL composite-PK deferred UPDATEs, byte-budget inserts, and composite keyset paging', async () => {
+    const setup = createPool({
+      uri: targetDirectUrl,
+      connectionLimit: 1,
+      multipleStatements: true,
+    });
+    try {
+      await setup.query(`
+        DROP TABLE IF EXISTS composite_nodes;
+        CREATE TABLE composite_nodes (
+          tenant_id INT NOT NULL,
+          node_id INT NOT NULL,
+          partner_node_id INT NULL,
+          note TEXT NOT NULL,
+          PRIMARY KEY (tenant_id, node_id)
+        ) ENGINE=InnoDB;
+      `);
+    } finally {
+      await setup.end();
+    }
+
+    const table = makeTableId(targetDirectDb, 'composite_nodes');
+    const cols = [
+      asColumnName('tenant_id'),
+      asColumnName('node_id'),
+      asColumnName('partner_node_id'),
+      asColumnName('note'),
+    ];
+    const rows = [
+      { tenant_id: 1, node_id: 1, partner_node_id: null, note: `n1-${'y'.repeat(400)}` },
+      { tenant_id: 1, node_id: 2, partner_node_id: null, note: `n2-${'y'.repeat(400)}` },
+      { tenant_id: 1, node_id: 3, partner_node_id: null, note: `n3-${'y'.repeat(400)}` },
+      { tenant_id: 2, node_id: 1, partner_node_id: null, note: `n4-${'y'.repeat(400)}` },
+      { tenant_id: 2, node_id: 2, partner_node_id: null, note: `n5-${'y'.repeat(400)}` },
+    ];
+    const deferred: DeferredUpdateRecord[] = [
+      {
+        table,
+        pkColumns: [asColumnName('tenant_id'), asColumnName('node_id')],
+        pkValues: [1, 1],
+        fkUpdates: { partner_node_id: 2 },
+      },
+      {
+        table,
+        pkColumns: [asColumnName('tenant_id'), asColumnName('node_id')],
+        pkValues: [1, 2],
+        fkUpdates: { partner_node_id: 3 },
+      },
+      {
+        table,
+        pkColumns: [asColumnName('tenant_id'), asColumnName('node_id')],
+        pkValues: [1, 3],
+        fkUpdates: { partner_node_id: 1 },
+      },
+      {
+        table,
+        pkColumns: [asColumnName('tenant_id'), asColumnName('node_id')],
+        pkValues: [2, 1],
+        fkUpdates: { partner_node_id: 2 },
+      },
+      {
+        table,
+        pkColumns: [asColumnName('tenant_id'), asColumnName('node_id')],
+        pkValues: [2, 2],
+        fkUpdates: { partner_node_id: 1 },
+      },
+    ];
+
+    const sink = new DirectMysqlSink({
+      sourceUrl,
+      targetUrl: targetDirectUrl,
+      maxBatchBytes: 1200,
+    });
+    const signal = new AbortController().signal;
+    await sink.begin([table], signal, { disableFkChecks: true });
+    await sink.writeTableBatch(table, cols, rows, signal);
+    await sink.writeDeferredUpdates(
+      (async function* () {
+        for (const rec of deferred) {
+          yield rec;
+        }
+      })(),
+      signal,
+    );
+    await sink.finalize(
+      {
+        format: 'direct-mysql',
+        dialect: 'mysql',
+        totalRows: rows.length,
+        tableRowCounts: { [table]: rows.length },
+        deferredUpdateCount: deferred.length,
+        insertionOrder: [table],
+      },
+      signal,
+    );
+
+    const source = new MysqlSourceAdapter(targetDirectUrl);
+    try {
+      const sessionRes = await source.beginReadSnapshot(signal);
+      expect(sessionRes.ok).toBe(true);
+      if (!sessionRes.ok) return;
+      try {
+        const pages: string[][] = [];
+        for await (const batch of sessionRes.value.querySeedKeys(
+          {
+            table,
+            columns: [
+              asColumnName('tenant_id'),
+              asColumnName('node_id'),
+              asColumnName('partner_node_id'),
+            ],
+            mode: 'full',
+            batchSize: 2,
+          },
+          signal,
+        )) {
+          expect(batch.ok).toBe(true);
+          if (!batch.ok) return;
+          pages.push(
+            batch.value.map(
+              (r) => `${String(r.tenant_id)}:${String(r.node_id)}->${String(r.partner_node_id)}`,
+            ),
+          );
+        }
+        expect(pages).toEqual([['1:1->2', '1:2->3'], ['1:3->1', '2:1->2'], ['2:2->1']]);
+      } finally {
+        await sessionRes.value.close();
+      }
+    } finally {
+      await source.close();
+    }
   });
 });

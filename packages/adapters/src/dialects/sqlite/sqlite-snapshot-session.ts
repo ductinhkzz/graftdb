@@ -172,7 +172,9 @@ class SqliteReadSnapshotSession implements ReadSnapshotSession {
     }
 
     let orderBySql = '';
-    if (req.orderBy !== undefined && req.orderBy.length > 0) {
+    const hasCustomOrder = req.orderBy !== undefined && req.orderBy.length > 0;
+    const pkCols = this.primaryKeyByTable.get(req.table) ?? [];
+    if (hasCustomOrder && req.orderBy !== undefined) {
       const parts: string[] = [];
       for (const item of req.orderBy) {
         if (!check.value.allowed.has(item.column)) {
@@ -188,32 +190,65 @@ class SqliteReadSnapshotSession implements ReadSnapshotSession {
         parts.push(`${quoteSqliteIdentifier(item.column)} ${dir}`);
       }
       orderBySql = ` ORDER BY ${parts.join(', ')}`;
-    } else {
-      const pkCols = this.primaryKeyByTable.get(req.table) ?? [];
-      if (pkCols.length > 0) {
-        orderBySql = ` ORDER BY ${pkCols.map(quoteSqliteIdentifier).join(', ')}`;
-      }
+    } else if (pkCols.length > 0) {
+      orderBySql = ` ORDER BY ${pkCols.map(quoteSqliteIdentifier).join(', ')}`;
     }
 
+    const useKeyset =
+      !hasCustomOrder && pkCols.length > 0 && pkCols.every((col) => req.columns.includes(col));
     const selectCols = req.columns.map(quoteSqliteIdentifier).join(', ');
     const quotedTable = quoteSqliteIdentifier(check.value.tableName);
     const maxTotal =
       req.mode === 'sample' ? (req.limit ?? req.batchSize) : Number.POSITIVE_INFINITY;
+    let emitted = 0;
     let offset = 0;
+    let lastPkTuple: readonly CellValue[] | undefined = undefined;
 
     try {
-      while (offset < maxTotal) {
+      while (emitted < maxTotal) {
         if (signal.aborted) {
           yield err({ code: 'CANCELLED', message: 'Seed query cancelled' });
           return;
         }
-        const chunkLimit = Math.min(req.batchSize, maxTotal - offset);
-        const sql = `SELECT ${selectCols} FROM ${quotedTable}${whereSql}${orderBySql} LIMIT ? OFFSET ?`;
-        const rows = this.db.prepare(sql).all(...params, chunkLimit, offset);
+        const chunkLimit = Math.min(req.batchSize, maxTotal - emitted);
+        const pageParams: SQLInputValue[] = [...params];
+        let pagingWhere = whereSql;
+        let pagingClause: string;
+
+        const canKeysetNext =
+          useKeyset && lastPkTuple !== undefined && lastPkTuple.every((value) => value !== null);
+        if (useKeyset && (lastPkTuple === undefined || canKeysetNext)) {
+          if (canKeysetNext && lastPkTuple !== undefined) {
+            const keysetExpr =
+              pkCols.length === 1 && pkCols[0] !== undefined
+                ? `${quoteSqliteIdentifier(pkCols[0])} > ?`
+                : `(${pkCols.map(quoteSqliteIdentifier).join(', ')}) > (${pkCols.map(() => '?').join(', ')})`;
+            pagingWhere =
+              pagingWhere.length > 0 ? `${pagingWhere} AND ${keysetExpr}` : ` WHERE ${keysetExpr}`;
+            for (const pkVal of lastPkTuple) {
+              pageParams.push(toSqliteParam(pkVal));
+            }
+          }
+          pagingClause = ' LIMIT ?';
+          pageParams.push(chunkLimit);
+        } else {
+          pagingClause = ' LIMIT ? OFFSET ?';
+          pageParams.push(chunkLimit, offset);
+        }
+
+        const sql = `SELECT ${selectCols} FROM ${quotedTable}${pagingWhere}${orderBySql}${pagingClause}`;
+        const rows = this.db.prepare(sql).all(...pageParams);
         if (rows.length === 0) break;
 
-        yield ok(rows.map((raw) => mapRawRow(raw, req.columns)));
-        offset += rows.length;
+        const mapped = rows.map((raw) => mapRawRow(raw, req.columns));
+        yield ok(mapped);
+        emitted += mapped.length;
+        offset += mapped.length;
+        if (useKeyset) {
+          const lastRow = mapped[mapped.length - 1];
+          lastPkTuple =
+            lastRow !== undefined ? pkCols.map((col) => lastRow[col] ?? null) : undefined;
+        }
         if (rows.length < chunkLimit) break;
       }
     } catch (error) {

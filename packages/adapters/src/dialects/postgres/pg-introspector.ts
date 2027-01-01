@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import {
   asColumnName,
   asEdgeId,
@@ -134,7 +134,8 @@ function formatError(error: unknown, connectionUrl: string): string {
 
 /**
  * Strictly read-only PostgreSQL schema introspector powered by `pg_catalog`.
- * Opens pool with `default_transaction_read_only=on` and `statement_timeout=30000`.
+ * Uses transaction-scoped `BEGIN READ ONLY` + `SET LOCAL statement_timeout` for
+ * PgBouncer transaction-pooling compatibility.
  */
 export class PostgresSchemaIntrospector implements SchemaIntrospector {
   readonly capabilities: DialectCapabilities = PG_CAPABILITIES;
@@ -152,10 +153,28 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         connectionString: this.connectionUrl,
         max: 4,
         types: PG_DETERMINISTIC_TYPES,
-        options: '-c default_transaction_read_only=on -c statement_timeout=30000',
       });
     }
     return this.pool;
+  }
+
+  private async runReadOnlyTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.getPool().connect();
+    let inTx = false;
+    try {
+      await client.query('BEGIN READ ONLY');
+      inTx = true;
+      await client.query("SET LOCAL statement_timeout = '30000'");
+      return await fn(client);
+    } finally {
+      try {
+        if (inTx) {
+          await client.query('ROLLBACK');
+        }
+      } finally {
+        client.release();
+      }
+    }
   }
 
   async introspect(
@@ -171,18 +190,17 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         ? [...options.includeSchemas]
         : [...this.defaultSchemas];
 
-    const pool = this.getPool();
     try {
-      const [tablesRes, colsRes, indexesRes, fksRes] = await Promise.all([
-        pool.query(
+      const [tablesRes, colsRes, indexesRes, fksRes] = await this.runReadOnlyTx(async (client) => {
+        const tables = await client.query(
           `SELECT n.nspname AS schema_name, c.relname AS table_name
            FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname = ANY($1::text[])
            ORDER BY n.nspname, c.relname`,
           [schemas],
-        ),
-        pool.query(
+        );
+        const cols = await client.query(
           `SELECT
              n.nspname AS schema_name,
              c.relname AS table_name,
@@ -204,8 +222,8 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              AND NOT a.attisdropped
            ORDER BY n.nspname, c.relname, a.attnum`,
           [schemas],
-        ),
-        pool.query(
+        );
+        const indexes = await client.query(
           `SELECT
              n.nspname AS schema_name,
              t.relname AS table_name,
@@ -231,8 +249,8 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              AND ix.indisvalid
            ORDER BY n.nspname, t.relname, i.relname`,
           [schemas],
-        ),
-        pool.query(
+        );
+        const fks = await client.query(
           `SELECT
              con.conname AS constraint_name,
              fn.nspname AS from_schema,
@@ -262,8 +280,9 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              AND fn.nspname = ANY($1::text[])
            ORDER BY fn.nspname, fc.relname, con.conname`,
           [schemas],
-        ),
-      ]);
+        );
+        return [tables, cols, indexes, fks] as const;
+      });
 
       if (signal.aborted) {
         return err({ code: 'CANCELLED', message: 'PostgreSQL introspection cancelled' });
@@ -457,9 +476,8 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
     const clampedLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 50) : 20;
     try {
       const colList = safeCols.map(quotePgIdentifier).join(', ');
-      const res = await this.getPool().query(
-        `SELECT ${colList} FROM ${quotePgTable(table)} LIMIT $1`,
-        [clampedLimit],
+      const res = await this.runReadOnlyTx((client) =>
+        client.query(`SELECT ${colList} FROM ${quotePgTable(table)} LIMIT $1`, [clampedLimit]),
       );
       const samples = new Map<ColumnName, CellValue[]>();
       for (const col of safeCols) samples.set(col, []);

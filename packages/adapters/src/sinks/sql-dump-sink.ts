@@ -319,14 +319,25 @@ export class SqlDumpSink implements ExportSink {
       (this.options.overridingSystemValueTables?.has(table) ?? false)
         ? ' OVERRIDING SYSTEM VALUE'
         : '';
+    const chunks: string[] = [];
     let buffer = '';
     for (const row of rows) {
       const valuesSql = columns
         .map((col) => this.formatter.formatLiteral(row[col] ?? null))
         .join(', ');
       buffer += `INSERT INTO ${quotedTable} (${quotedCols})${overrideClause} VALUES (${valuesSql});\n`;
+      if (buffer.length >= 262_144) {
+        chunks.push(buffer);
+        buffer = '';
+      }
     }
-    await stream.write(buffer);
+    if (buffer.length > 0) {
+      chunks.push(buffer);
+    }
+    await chunks.reduce<Promise<void>>(
+      (chain, chunk) => chain.then(() => stream.write(chunk)),
+      Promise.resolve(),
+    );
   }
 
   async writeDeferredUpdates(

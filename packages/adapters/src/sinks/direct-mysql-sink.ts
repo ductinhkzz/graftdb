@@ -17,8 +17,10 @@ import {
   validateMysqlTargetSafety,
 } from '../dialects/mysql/mysql-quote.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
+import { DEFAULT_MAX_BATCH_BYTES, estimateCellBytes, splitRowsByBudget } from './batch-budget.js';
 
 const MYSQL_MAX_PARAMS = 60_000;
+const DEFERRED_BATCH_LIMIT = 200;
 
 function toMysqlParam(value: CellValue): unknown {
   if (value === null) return null;
@@ -37,11 +39,117 @@ export interface DirectMysqlSinkOptions {
   readonly targetUrl: string;
   readonly allowRemoteTarget?: boolean;
   readonly truncate?: boolean;
+  readonly maxBatchBytes?: number;
+}
+
+function estimateDeferredRecordBytes(record: DeferredUpdateRecord): number {
+  let bytes = 64;
+  for (const val of record.pkValues) bytes += estimateCellBytes(val);
+  for (const val of Object.values(record.fkUpdates)) bytes += estimateCellBytes(val);
+  return bytes;
+}
+
+async function flushMysqlDeferredSingle(
+  connection: PoolConnection,
+  record: DeferredUpdateRecord,
+  qualifySchema: boolean,
+): Promise<void> {
+  const quotedTable = quoteMysqlTableQualified(record.table, qualifySchema);
+  const fkEntries = Object.entries(record.fkUpdates);
+  const params: unknown[] = [];
+  const setSql = fkEntries
+    .map(([col, val]) => {
+      params.push(toMysqlParam(val));
+      return `${quoteMysqlIdentifier(col)} = ?`;
+    })
+    .join(', ');
+  const whereSql = record.pkColumns
+    .map((col, colIdx) => {
+      params.push(toMysqlParam(record.pkValues[colIdx] ?? null));
+      return `${quoteMysqlIdentifier(col)} = ?`;
+    })
+    .join(' AND ');
+  await connection.query(`UPDATE ${quotedTable} SET ${setSql} WHERE ${whereSql}`, params);
+}
+
+async function flushMysqlDeferredBatch(
+  connection: PoolConnection,
+  records: readonly DeferredUpdateRecord[],
+  qualifySchema: boolean,
+): Promise<void> {
+  if (records.length === 0) return;
+  if (records.length === 1 && records[0] !== undefined) {
+    await flushMysqlDeferredSingle(connection, records[0], qualifySchema);
+    return;
+  }
+
+  const first = records[0];
+  if (first === undefined) return;
+  const quotedTable = quoteMysqlTableQualified(first.table, qualifySchema);
+  const fkCols = Object.keys(first.fkUpdates);
+  const pkCols = first.pkColumns;
+  const params: unknown[] = [];
+
+  let setSql: string;
+  let whereSql: string;
+  if (pkCols.length === 1 && pkCols[0] !== undefined) {
+    const pkCol = quoteMysqlIdentifier(pkCols[0]);
+    setSql = fkCols
+      .map((fkCol) => {
+        const qFk = quoteMysqlIdentifier(fkCol);
+        const whens = records
+          .map((record) => {
+            params.push(toMysqlParam(record.pkValues[0] ?? null));
+            params.push(toMysqlParam(record.fkUpdates[fkCol] ?? null));
+            return 'WHEN ? THEN ?';
+          })
+          .join(' ');
+        return `${qFk} = CASE ${pkCol} ${whens} ELSE ${qFk} END`;
+      })
+      .join(', ');
+    const inPlaceholders = records
+      .map((record) => {
+        params.push(toMysqlParam(record.pkValues[0] ?? null));
+        return '?';
+      })
+      .join(', ');
+    whereSql = `${pkCol} IN (${inPlaceholders})`;
+  } else {
+    const pkMatchExpr = pkCols.map((c) => `${quoteMysqlIdentifier(c)} = ?`).join(' AND ');
+    setSql = fkCols
+      .map((fkCol) => {
+        const qFk = quoteMysqlIdentifier(fkCol);
+        const whens = records
+          .map((record) => {
+            for (let i = 0; i < pkCols.length; i += 1) {
+              params.push(toMysqlParam(record.pkValues[i] ?? null));
+            }
+            params.push(toMysqlParam(record.fkUpdates[fkCol] ?? null));
+            return `WHEN (${pkMatchExpr}) THEN ?`;
+          })
+          .join(' ');
+        return `${qFk} = CASE ${whens} ELSE ${qFk} END`;
+      })
+      .join(', ');
+    const colTuple = `(${pkCols.map(quoteMysqlIdentifier).join(', ')})`;
+    const rowTuples = records
+      .map((record) => {
+        const qs = pkCols.map((_c, i) => {
+          params.push(toMysqlParam(record.pkValues[i] ?? null));
+          return '?';
+        });
+        return `(${qs.join(', ')})`;
+      })
+      .join(', ');
+    whereSql = `${colTuple} IN (${rowTuples})`;
+  }
+
+  await connection.query(`UPDATE ${quotedTable} SET ${setSql} WHERE ${whereSql}`, params);
 }
 
 /**
  * Direct MySQL 8+ target sink executing 100% parameterized multi-row Phase 1 INSERTs
- * and Phase 2 deferred UPDATEs inside a single transaction.
+ * and batched Phase 2 deferred UPDATEs inside a single transaction.
  */
 export class DirectMysqlSink implements ExportSink {
   private pool: Pool | null = null;
@@ -129,17 +237,16 @@ export class DirectMysqlSink implements ExportSink {
 
     const quotedTable = quoteMysqlTableQualified(table, this.qualifySchema);
     const quotedCols = columns.map(quoteMysqlIdentifier).join(', ');
-    const maxRowsPerQuery = Math.max(1, Math.floor(MYSQL_MAX_PARAMS / columns.length));
+    const chunks = splitRowsByBudget(
+      rows,
+      columns,
+      MYSQL_MAX_PARAMS,
+      this.options.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES,
+    );
 
-    const offsets: number[] = [];
-    for (let offset = 0; offset < rows.length; offset += maxRowsPerQuery) {
-      offsets.push(offset);
-    }
-
-    await offsets.reduce<Promise<void>>(
-      (chain, offset) =>
+    await chunks.reduce<Promise<void>>(
+      (chain, chunk) =>
         chain.then(async () => {
-          const chunk = rows.slice(offset, offset + maxRowsPerQuery);
           const params: unknown[] = [];
           const valuesGroups = chunk.map((row) => {
             const placeholders = columns.map((col) => {
@@ -164,27 +271,48 @@ export class DirectMysqlSink implements ExportSink {
     const connection = this.connection;
     if (connection === null) return;
 
+    const maxBytes = this.options.maxBatchBytes ?? DEFAULT_MAX_BATCH_BYTES;
+    let activeKey = '';
+    let activeBatch: DeferredUpdateRecord[] = [];
+    let activeBytes = 0;
+
+    const flushActive = async (): Promise<void> => {
+      if (activeBatch.length === 0) return;
+      const batch = activeBatch;
+      activeBatch = [];
+      activeBytes = 0;
+      await flushMysqlDeferredBatch(connection, batch, this.qualifySchema);
+    };
+
     await drainAsyncIterable(updates, async (record) => {
       if (signal.aborted) {
         throw new Error('Direct MySQL export cancelled during deferred updates');
       }
-      const quotedTable = quoteMysqlTableQualified(record.table, this.qualifySchema);
-      const fkEntries = Object.entries(record.fkUpdates);
-      const params: unknown[] = [];
-      const setSql = fkEntries
-        .map(([col, val]) => {
-          params.push(toMysqlParam(val));
-          return `${quoteMysqlIdentifier(col)} = ?`;
-        })
-        .join(', ');
-      const whereSql = record.pkColumns
-        .map((col, colIdx) => {
-          params.push(toMysqlParam(record.pkValues[colIdx] ?? null));
-          return `${quoteMysqlIdentifier(col)} = ?`;
-        })
-        .join(' AND ');
-      await connection.query(`UPDATE ${quotedTable} SET ${setSql} WHERE ${whereSql}`, params);
+      const fkCols = Object.keys(record.fkUpdates).toSorted();
+      const key = `${record.table}|${fkCols.join(',')}|${record.pkColumns.join(',')}`;
+      const paramsPerRow = Math.max(
+        1,
+        fkCols.length * (record.pkColumns.length + 1) + record.pkColumns.length,
+      );
+      const maxBatchRows = Math.min(
+        DEFERRED_BATCH_LIMIT,
+        Math.max(1, Math.floor(MYSQL_MAX_PARAMS / paramsPerRow)),
+      );
+      const rowBytes = estimateDeferredRecordBytes(record);
+      const shouldFlush =
+        activeBatch.length > 0 &&
+        (key !== activeKey ||
+          activeBatch.length >= maxBatchRows ||
+          activeBytes + rowBytes > maxBytes);
+      if (shouldFlush) {
+        await flushActive();
+      }
+      activeKey = key;
+      activeBatch.push(record);
+      activeBytes += rowBytes;
     });
+
+    await flushActive();
   }
 
   async finalize(_manifest: ExportManifest, signal: AbortSignalLike): Promise<void> {

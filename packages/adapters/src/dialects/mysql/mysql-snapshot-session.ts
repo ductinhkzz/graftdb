@@ -25,6 +25,7 @@ import {
   MYSQL_CAPABILITIES,
   MysqlSchemaIntrospector,
   mysqlValueToCell,
+  setMysqlExecutionTimeout,
 } from './mysql-introspector.js';
 import { quoteMysqlIdentifier, quoteMysqlTable, redactMysqlUrl } from './mysql-quote.js';
 
@@ -186,11 +187,9 @@ class MysqlReadSnapshotSession implements ReadSnapshotSession {
       orderBySql = ` ORDER BY ${check.value.primaryKey.map(quoteMysqlIdentifier).join(', ')}`;
     }
 
-    const singlePkCol =
-      !hasCustomOrder && check.value.primaryKey.length === 1
-        ? check.value.primaryKey[0]
-        : undefined;
-    const useKeyset = singlePkCol !== undefined && req.columns.includes(singlePkCol);
+    const pkCols = check.value.primaryKey;
+    const useKeyset =
+      !hasCustomOrder && pkCols.length > 0 && pkCols.every((col) => req.columns.includes(col));
 
     const selectCols = req.columns.map(quoteMysqlIdentifier).join(', ');
     const quotedTable = quoteMysqlTable(req.table);
@@ -200,7 +199,7 @@ class MysqlReadSnapshotSession implements ReadSnapshotSession {
 
     let emitted = 0;
     let offset = 0;
-    let lastPk: CellValue | undefined = undefined;
+    let lastPkTuple: readonly CellValue[] | undefined = undefined;
     let done = false;
 
     const batchIterable: AsyncIterable<Result<readonly RowRecord[], GraftError>> = {
@@ -224,11 +223,21 @@ class MysqlReadSnapshotSession implements ReadSnapshotSession {
 
             const whereParts = [...baseWhereParts];
             const params = [...baseParams];
+            const canKeysetNext =
+              useKeyset &&
+              lastPkTuple !== undefined &&
+              lastPkTuple.every((value) => value !== null);
             let pagingSql: string;
-            if (useKeyset && singlePkCol !== undefined) {
-              if (lastPk !== undefined) {
-                whereParts.push(`${quoteMysqlIdentifier(singlePkCol)} > ?`);
-                params.push(toMysqlParam(lastPk));
+            if (useKeyset && (lastPkTuple === undefined || canKeysetNext)) {
+              if (canKeysetNext && lastPkTuple !== undefined) {
+                const keysetExpr =
+                  pkCols.length === 1 && pkCols[0] !== undefined
+                    ? `${quoteMysqlIdentifier(pkCols[0])} > ?`
+                    : `(${pkCols.map(quoteMysqlIdentifier).join(', ')}) > (${pkCols.map(() => '?').join(', ')})`;
+                whereParts.push(keysetExpr);
+                for (const pkVal of lastPkTuple) {
+                  params.push(toMysqlParam(pkVal));
+                }
               }
               pagingSql = ' LIMIT ?';
               params.push(remaining);
@@ -249,9 +258,10 @@ class MysqlReadSnapshotSession implements ReadSnapshotSession {
               const mapped = rows.map((raw) => mapMysqlRow(raw, req.columns, colTypes));
               emitted += mapped.length;
               offset += mapped.length;
-              if (useKeyset && singlePkCol !== undefined) {
+              if (useKeyset) {
                 const lastRow = mapped[mapped.length - 1];
-                lastPk = lastRow?.[singlePkCol] ?? undefined;
+                lastPkTuple =
+                  lastRow !== undefined ? pkCols.map((col) => lastRow[col] ?? null) : undefined;
               }
               if (mapped.length < remaining || (maxTotal !== null && emitted >= maxTotal)) {
                 done = true;
@@ -485,6 +495,7 @@ export class MysqlSourceAdapter implements SourceDialectAdapter {
     try {
       connection = await this.getPool().getConnection();
       await connection.query('SET SESSION TRANSACTION READ ONLY');
+      await setMysqlExecutionTimeout(connection, 60_000);
       await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
       return ok(new MysqlReadSnapshotSession(connection, this.cachedSchema, this.connectionUrl));
