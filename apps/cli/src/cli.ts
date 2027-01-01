@@ -1,12 +1,27 @@
 #!/usr/bin/env node
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
 import { runStudioCommand } from './commands/studio.js';
 import { runVerifyCommand } from './commands/verify.js';
 
-const VERSION = '0.1.1';
+function readCliVersion(): string {
+  const pkgUrl = new URL('../package.json', import.meta.url);
+  const parsed: unknown = JSON.parse(readFileSync(pkgUrl, 'utf8'));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('version' in parsed) ||
+    typeof parsed.version !== 'string' ||
+    parsed.version.length === 0
+  ) {
+    throw new Error(`Invalid or missing version field in ${pkgUrl.href}`);
+  }
+  return parsed.version;
+}
+
+const VERSION = readCliVersion();
 
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 

@@ -1,0 +1,224 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build, pack, and smoke-test without publishing to npm or GitHub Releases
+        required: true
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, Publish (OIDC) & Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+
+      - name: Verify npm supports Trusted Publishing (OIDC)
+        run: |
+          node -e '
+            import { execFileSync } from "node:child_process";
+            const version = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [major = 0, minor = 0, patch = 0] = version.split(".").map(Number);
+            const ok =
+              major > 11 ||
+              (major === 11 && minor > 5) ||
+              (major === 11 && minor === 5 && patch >= 1);
+            if (!ok) {
+              console.error(`npm >= 11.5.1 is required for OIDC Trusted Publishing (got ${version})`);
+              process.exit(1);
+            }
+            console.log(`npm ${version} satisfies Trusted Publishing requirement.`);
+          '
+
+      - name: Verify tag and workspace versions match
+        run: |
+          node -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const manifests = [
+              "packages/contracts/package.json",
+              "packages/core/package.json",
+              "packages/adapters/package.json",
+              "apps/cli/package.json",
+            ];
+            const versions = new Map(
+              manifests.map((path) => [path, JSON.parse(readFileSync(path, "utf8")).version]),
+            );
+            const uniqueVersions = new Set(versions.values());
+            if (uniqueVersions.size !== 1) {
+              console.error("Publishable package versions are out of sync:", Object.fromEntries(versions));
+              process.exit(1);
+            }
+            const [pkgVersion] = uniqueVersions;
+            if (typeof pkgVersion !== "string" || !/^\d+\.\d+\.\d+$/.test(pkgVersion)) {
+              console.error(`Invalid release version in package.json: ${String(pkgVersion)}`);
+              process.exit(1);
+            }
+            if (process.env.GITHUB_EVENT_NAME === "push") {
+              const refName = process.env.GITHUB_REF_NAME ?? "";
+              if (!refName.startsWith("v") || refName.slice(1) !== pkgVersion) {
+                console.error(`Tag "${refName}" does not match package.json version "${pkgVersion}".`);
+                process.exit(1);
+              }
+            }
+            appendFileSync(process.env.GITHUB_ENV, `RELEASE_VERSION=${pkgVersion}\n`);
+            console.log(`Verified release version: ${pkgVersion}`);
+          '
+
+      - name: Install dependencies and run full quality gate
+        run: pnpm install --frozen-lockfile && pnpm check
+
+      - name: Pack all publishable packages in topological order
+        run: |
+          set -euo pipefail
+          TAR_DIR="$RUNNER_TEMP/release-tarballs"
+          rm -rf "$TAR_DIR"
+          mkdir -p "$TAR_DIR"
+
+          pnpm --filter @ghost-alpha/graftdb-contracts pack --pack-destination "$TAR_DIR"
+          pnpm --filter @ghost-alpha/graftdb-core pack --pack-destination "$TAR_DIR"
+          pnpm --filter @ghost-alpha/graftdb-adapters pack --pack-destination "$TAR_DIR"
+          pnpm --filter @ghost-alpha/graftdb pack --pack-destination "$TAR_DIR"
+
+          for tgz in \
+            "$TAR_DIR/ghost-alpha-graftdb-contracts-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-core-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-adapters-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz"; do
+            test -f "$tgz"
+            tar -tzf "$tgz" | grep -q '^package/README.md$'
+            tar -tzf "$tgz" | grep -q '^package/LICENSE$'
+            if tar -xOzf "$tgz" package/package.json | grep -q '"workspace:'; then
+              echo "ERROR: unresolved workspace: protocol found in $tgz"
+              exit 1
+            fi
+          done
+          tar -tzf "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz" | grep -q '^package/dist/studio-ui/index.html$'
+
+      - name: Smoke-test packed tarballs in isolated consumer
+        run: |
+          set -euo pipefail
+          TAR_DIR="$RUNNER_TEMP/release-tarballs"
+          SMOKE="$RUNNER_TEMP/smoke-consumer"
+          rm -rf "$SMOKE"
+          mkdir -p "$SMOKE"
+          cd "$SMOKE"
+
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund \
+            "$TAR_DIR/ghost-alpha-graftdb-contracts-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-core-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-adapters-${RELEASE_VERSION}.tgz" \
+            "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz" >/dev/null
+
+          BIN="./node_modules/.bin/graftdb"
+          BIN_VER="$("$BIN" --version)"
+          test "$BIN_VER" = "$RELEASE_VERSION"
+          "$BIN" --help >/dev/null
+
+          node -e '
+            import { DatabaseSync } from "node:sqlite";
+            const db = new DatabaseSync("./smoke.sqlite");
+            db.exec("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE); INSERT INTO users (id, email) VALUES (1, '\''real.alice@example.test'\'');");
+            db.close();
+          '
+
+          "$BIN" inspect --db ./smoke.sqlite --json | grep -q '"tableCount": 1'
+          GRAFTDB_SECRET=ci-release-smoke "$BIN" pull --db ./smoke.sqlite --out ./smoke.sql --format sql --target users:10 --include-ddl >/dev/null
+          "$BIN" verify --kind sql --target ./smoke.sql --canary "real.alice@example.test" --json | grep -q '"passed": true'
+
+      - name: Publish packages to npm (OIDC Trusted Publishing)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          TAR_DIR="$RUNNER_TEMP/release-tarballs"
+          PACKAGES=(
+            "@ghost-alpha/graftdb-contracts:ghost-alpha-graftdb-contracts-${RELEASE_VERSION}.tgz"
+            "@ghost-alpha/graftdb-core:ghost-alpha-graftdb-core-${RELEASE_VERSION}.tgz"
+            "@ghost-alpha/graftdb-adapters:ghost-alpha-graftdb-adapters-${RELEASE_VERSION}.tgz"
+            "@ghost-alpha/graftdb:ghost-alpha-graftdb-${RELEASE_VERSION}.tgz"
+          )
+
+          for entry in "${PACKAGES[@]}"; do
+            pkg="${entry%%:*}"
+            file="${entry##*:}"
+            if npm view "${pkg}@${RELEASE_VERSION}" version >/dev/null 2>&1; then
+              echo "Skipping ${pkg}@${RELEASE_VERSION} (already published on npm)."
+            else
+              echo "Publishing ${pkg}@${RELEASE_VERSION} with OIDC provenance..."
+              npm publish "$TAR_DIR/$file" --provenance --access public
+            fi
+          done
+
+      - name: Create or update GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAR_DIR="$RUNNER_TEMP/release-tarballs"
+          CLI_TGZ="ghost-alpha-graftdb-${RELEASE_VERSION}.tgz"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+
+          (cd "$TAR_DIR" && sha256sum "$CLI_TGZ" > SHA256SUMS.txt)
+
+          HAS_NOTES="$(node -e '
+            import { readFileSync, writeFileSync } from "node:fs";
+            const version = process.env.RELEASE_VERSION;
+            const changelog = readFileSync("CHANGELOG.md", "utf8");
+            const escaped = version.replaceAll(".", "\\.");
+            const headingRe = new RegExp(`^## \\[${escaped}\\][^\\n]*\\n`, "m");
+            const match = headingRe.exec(changelog);
+            if (!match) {
+              console.log("false");
+              process.exit(0);
+            }
+            const rest = changelog.slice(match.index + match[0].length);
+            const nextIdx = rest.search(/^## \[/m);
+            const body = (nextIdx === -1 ? rest : rest.slice(0, nextIdx)).trim();
+            if (!body) {
+              console.log("false");
+              process.exit(0);
+            }
+            writeFileSync(process.argv[1], body + "\n", "utf8");
+            console.log("true");
+          ' "$NOTES_FILE")"
+
+          TAG="v${RELEASE_VERSION}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading assets idempotently."
+            gh release upload "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" --clobber
+          elif [ "$HAS_NOTES" = "true" ]; then
+            gh release create "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" \
+              --title "GraftDB ${TAG}" \
+              --latest \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" \
+              --title "GraftDB ${TAG}" \
+              --latest \
+              --generate-notes
+          fi
