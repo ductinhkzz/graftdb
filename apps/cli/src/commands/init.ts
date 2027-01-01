@@ -8,6 +8,7 @@ import {
   type PiiRule,
   type TableId,
   type TargetRule,
+  type VirtualForeignKeyInput,
 } from '@ghost-alpha/graftdb-contracts';
 import { inspectSchema, type SchemaIntrospector } from '@ghost-alpha/graftdb-core';
 import {
@@ -87,6 +88,7 @@ export async function runInitCommand(
         'target-limit': { type: 'string'; default: '100' };
         sample: { type: 'boolean'; default: false };
         'sample-limit': { type: 'string' };
+        preset: { type: 'string' };
         'env-file': { type: 'string' };
         'no-env-file': { type: 'boolean'; default: false };
         force: { type: 'boolean'; default: false };
@@ -111,6 +113,7 @@ export async function runInitCommand(
         'target-limit': { type: 'string', default: '100' },
         sample: { type: 'boolean', default: false },
         'sample-limit': { type: 'string' },
+        preset: { type: 'string' },
         'env-file': { type: 'string' },
         'no-env-file': { type: 'boolean', default: false },
         force: { type: 'boolean', default: false },
@@ -189,6 +192,12 @@ export async function runInitCommand(
     explicitTargets.push(target);
   }
 
+  const preset = parsed.values.preset;
+  if (preset !== undefined && preset !== 'supabase') {
+    io.stderr(`Error: unknown --preset "${preset}". Supported presets: supabase.\n`);
+    return 2;
+  }
+
   let introspector: SchemaIntrospector;
   if (dialect === 'postgres') {
     introspector = new PostgresSchemaIntrospector(dbTarget);
@@ -208,9 +217,11 @@ export async function runInitCommand(
     const schemas =
       parsed.values.schema !== undefined && parsed.values.schema.length > 0
         ? parsed.values.schema
-        : mysqlDefaultDb !== null
-          ? [mysqlDefaultDb]
-          : undefined;
+        : preset === 'supabase'
+          ? ['public', 'auth']
+          : mysqlDefaultDb !== null
+            ? [mysqlDefaultDb]
+            : undefined;
 
     const introspectOptions =
       schemas !== undefined && schemas.length > 0 ? { includeSchemas: schemas } : {};
@@ -278,16 +289,92 @@ export async function runInitCommand(
       transformer: PII_CATEGORY_TRANSFORMER[finding.category],
     }));
 
+    const virtualForeignKeys: VirtualForeignKeyInput[] = [];
+    if (preset === 'supabase') {
+      const tableMap = new Map(rawRes.value.tables.map((t) => [t.id, t]));
+      const profiles = tableMap.get('public.profiles' as TableId);
+      const authUsers = tableMap.get('auth.users' as TableId);
+      const hasCol = (tbl: typeof profiles, name: string): boolean =>
+        tbl?.columns.some((c) => c.name === name) ?? false;
+
+      if (
+        profiles !== undefined &&
+        authUsers !== undefined &&
+        hasCol(profiles, 'id') &&
+        hasCol(authUsers, 'id')
+      ) {
+        const alreadyLinked = profiles.foreignKeys.some((fk) => fk.toTable === authUsers.id);
+        if (!alreadyLinked) {
+          virtualForeignKeys.push({
+            id: 'supabase_profiles_auth_users',
+            fromTable: 'public.profiles',
+            fromColumns: ['id'],
+            toTable: 'auth.users',
+            toColumns: ['id'],
+            nullable: false,
+          });
+        }
+      }
+
+      const upsertPiiRule = (nextRule: PiiRule): void => {
+        const idx = piiRules.findIndex(
+          (r) => r.table === nextRule.table && r.column === nextRule.column,
+        );
+        if (idx >= 0) {
+          piiRules[idx] = nextRule;
+        } else {
+          piiRules.push(nextRule);
+        }
+      };
+
+      if (hasCol(authUsers, 'raw_user_meta_data')) {
+        upsertPiiRule({
+          table: 'auth.users',
+          column: 'raw_user_meta_data',
+          transformer: 'json_mask',
+          jsonPaths: [
+            { path: '$..email', transformer: 'email' },
+            { path: '$..phone', transformer: 'phone' },
+            { path: '$..full_name', transformer: 'full_name' },
+            { path: '$..name', transformer: 'full_name' },
+          ],
+        });
+      }
+      if (hasCol(authUsers, 'encrypted_password')) {
+        upsertPiiRule({
+          table: 'auth.users',
+          column: 'encrypted_password',
+          transformer: 'constant',
+          value: '$2a$10$graftdbdevonlypasswordhash000000000000000000000000000',
+        });
+      }
+      const authIdentities = tableMap.get('auth.identities' as TableId);
+      if (hasCol(authIdentities, 'identity_data')) {
+        upsertPiiRule({
+          table: 'auth.identities',
+          column: 'identity_data',
+          transformer: 'json_mask',
+          jsonPaths: [
+            { path: '$..email', transformer: 'email' },
+            { path: '$..phone', transformer: 'phone' },
+            { path: '$..name', transformer: 'full_name' },
+          ],
+        });
+      }
+    }
+
     const hasDeferredCycle = report.plan.resolvedSccs.some(
       (s) => s.strategy === 'defer-constraints',
     );
     const configRes = parseGraftConfig({
       version: 1,
       dialect,
+      ...(schemas !== undefined && schemas.length > 0 ? { schemas } : {}),
       sourceEnv: parsed.values['source-env'],
       secretEnv: parsed.values['secret-env'],
       onUnbreakableCycle: hasDeferredCycle ? 'defer-constraints' : 'error',
       targets: starterTargets,
+      ...(virtualForeignKeys.length > 0 ? { virtualForeignKeys } : {}),
       ...(piiRules.length > 0 ? { pii: piiRules } : {}),
     });
     if (!configRes.ok) {

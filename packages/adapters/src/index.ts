@@ -36,6 +36,8 @@ export { DirectSqliteSink, validateSqliteTargetSafety } from './sinks/direct-sql
 export { DirectPostgresSink } from './sinks/direct-postgres-sink.js';
 export { DirectMysqlSink } from './sinks/direct-mysql-sink.js';
 export { SeedScriptSink } from './sinks/seed-script-sink.js';
+export { parsePrismaSchema } from './sinks/prisma-schema-parser.js';
+export type { PrismaModelMapping } from './sinks/prisma-schema-parser.js';
 
 export {
   JsonlArtifactVerifier,

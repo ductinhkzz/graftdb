@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -28,10 +28,12 @@ import {
   loadGraftConfigFile,
   nodeHmacSha256,
   parseMysqlDatabaseName,
+  parsePrismaSchema,
   synthesizeSqliteDdl,
   validateMysqlTargetSafety,
   validatePostgresTargetSafety,
   validateSqliteTargetSafety,
+  type PrismaModelMapping,
   type SerialColumnRef,
 } from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
@@ -126,6 +128,7 @@ export async function runPullCommand(
         out: { type: 'string' };
         format: { type: 'string'; default: 'sql' };
         framework: { type: 'string'; default: 'generic' };
+        'prisma-schema': { type: 'string' };
         config: { type: 'string' };
         target: { type: 'string'; multiple: true };
         where: { type: 'string' };
@@ -155,6 +158,7 @@ export async function runPullCommand(
         out: { type: 'string' },
         format: { type: 'string', default: 'sql' },
         framework: { type: 'string', default: 'generic' },
+        'prisma-schema': { type: 'string' },
         config: { type: 'string' },
         target: { type: 'string', multiple: true },
         where: { type: 'string' },
@@ -465,9 +469,28 @@ export async function runPullCommand(
       case 'jsonl':
         sink = new JsonlSink(outPath);
         break;
-      case 'ts-seed':
-        sink = new SeedScriptSink({ outputDir: outPath, framework });
+      case 'ts-seed': {
+        let prismaMappings: readonly PrismaModelMapping[] | undefined;
+        if (framework === 'prisma') {
+          const candidatePath =
+            parsed.values['prisma-schema'] !== undefined
+              ? resolve(parsed.values['prisma-schema'])
+              : resolve(process.cwd(), 'prisma/schema.prisma');
+          if (parsed.values['prisma-schema'] !== undefined && !existsSync(candidatePath)) {
+            io.stderr(`Error: Prisma schema file not found: ${parsed.values['prisma-schema']}\n`);
+            return 1;
+          }
+          if (existsSync(candidatePath)) {
+            prismaMappings = parsePrismaSchema(readFileSync(candidatePath, 'utf8'));
+          }
+        }
+        sink = new SeedScriptSink({
+          outputDir: outPath,
+          framework,
+          ...(prismaMappings !== undefined ? { prismaMappings } : {}),
+        });
         break;
+      }
       case 'direct-sqlite':
         sink = new DirectSqliteSink({
           ...(isNetworkSource ? {} : { sourcePath }),

@@ -148,4 +148,16 @@ describe('graftdb init CLI', () => {
     expect(forceCode, forceIo.getStderr()).toBe(0);
     expect(readFileSync(configPath, 'utf8')).toContain('GRAFTDB_SOURCE_URL');
   });
+
+  it('rejects unknown --preset values with exit code 2', async () => {
+    const { dir, dbPath } = createFixtureDb();
+    const io = captureIo();
+    const code = await runCli(
+      ['init', '--db', dbPath, '--out', join(dir, 'preset.yaml'), '--preset', 'invalid_preset'],
+      new AbortController().signal,
+      io.io,
+    );
+    expect(code).toBe(2);
+    expect(io.getStderr()).toContain('supabase');
+  });
 });

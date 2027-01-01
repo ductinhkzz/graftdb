@@ -13,6 +13,7 @@ import {
   SqliteDbVerifier,
   SqliteSourceAdapter,
   nodeHmacSha256,
+  parsePrismaSchema,
 } from '../src/index.js';
 
 const tempDirs: string[] = [];
@@ -205,5 +206,80 @@ describe('SeedScriptSink and artifact verifiers', () => {
         traversalVerify.value.checks[0]?.violations?.some((v) => v.includes('outside artifact')),
       ).toBe(true);
     }
+  });
+
+  it('parses schema.prisma (@map, @@map, @@schema, @@id, DateTime) and emits zero-glue seedPrismaClient', async () => {
+    const schemaText = `
+      model UserAccount {
+        id         Int      @id
+        emailAddr  String   @unique @map("email_addr")
+        createdAt  DateTime @map("created_at")
+        @@map("user_accounts")
+        @@schema("public")
+      }
+      model TenantItem {
+        tenantId Int    @map("tenant_id")
+        sku      String
+        @@id([tenantId, sku])
+        @@map("tenant_items")
+      }
+    `;
+    const mappings = parsePrismaSchema(schemaText);
+    expect(mappings).toHaveLength(2);
+    expect(mappings[0]?.delegateName).toBe('userAccount');
+    expect(mappings[0]?.columnToField['email_addr']).toBe('emailAddr');
+    expect(mappings[0]?.dateTimeFields).toContain('createdAt');
+    expect(mappings[1]?.compoundIdName).toBe('tenantId_sku');
+
+    const dir = makeTempDir();
+    const dbPath = join(dir, 'prisma-map.sqlite');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`
+        CREATE TABLE user_accounts (
+          id INTEGER PRIMARY KEY,
+          email_addr TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO user_accounts VALUES (1, 'prisma.canary@example.test', '2026-06-01T10:00:00Z');
+      `);
+    } finally {
+      db.close();
+    }
+
+    const outDir = join(dir, 'prisma-auto-seed');
+    const source = new SqliteSourceAdapter(dbPath);
+    try {
+      const cfg = parseGraftConfig({
+        version: 1,
+        dialect: 'sqlite',
+        sourceEnv: 'GRAFTDB_SOURCE_URL',
+        secretEnv: 'GRAFTDB_SECRET',
+        targets: [{ mode: 'full', table: 'user_accounts' }],
+      });
+      if (!cfg.ok) throw new Error('Invalid config');
+      const res = await executePull(
+        {
+          source,
+          sink: new SeedScriptSink({
+            outputDir: outDir,
+            framework: 'prisma',
+            prismaMappings: mappings,
+          }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'ts-seed', secretBytes: Buffer.from('prisma-sec', 'utf8') },
+        new AbortController().signal,
+      );
+      expect(res.ok).toBe(true);
+    } finally {
+      await source.close();
+    }
+
+    const seedCode = readFileSync(join(outDir, 'seed.ts'), 'utf8');
+    expect(seedCode).toContain('export async function seedPrismaClient');
+    expect(seedCode).toContain('"delegateName": "userAccount"');
+    expect(seedCode).toContain('resolveContainedDataFile');
+    expect(seedCode).toContain('buildPrismaWhere');
   });
 });

@@ -551,4 +551,117 @@ describe.runIf(Boolean(PG_URL))('PostgreSQL 17 live integration suite', () => {
     expect(verifySqlite.ok).toBe(true);
     if (verifySqlite.ok) expect(verifySqlite.value.passed).toBe(true);
   });
+
+  it('supports Supabase-style auth+public virtual FK closure, json_mask metadata, and constant encrypted_password', async () => {
+    const supaDb = 'graft_supabase_live';
+    const supaUrl = replaceDatabaseName(sourceUrl, supaDb);
+    const adminPool = new Pool({ connectionString: sourceUrl, max: 1 });
+    try {
+      await adminPool.query(`DROP DATABASE IF EXISTS ${supaDb} WITH (FORCE)`);
+      await adminPool.query(`CREATE DATABASE ${supaDb}`);
+    } finally {
+      await adminPool.end();
+    }
+
+    const setup = new Pool({ connectionString: supaUrl, max: 1 });
+    try {
+      await setup.query(`
+        CREATE SCHEMA auth;
+        CREATE TABLE auth.users (
+          id UUID PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          encrypted_password TEXT NOT NULL,
+          raw_user_meta_data JSONB NOT NULL DEFAULT '{}'::jsonb
+        );
+        CREATE TABLE public.profiles (
+          id UUID PRIMARY KEY,
+          display_name TEXT NOT NULL
+        );
+        INSERT INTO auth.users (id, email, encrypted_password, raw_user_meta_data) VALUES
+          ('11111111-1111-4111-8111-111111111111', 'supa.canary@example.test', '$2a$10$realprodhash', '{"email":"supa.meta@example.test","full_name":"Supa Real"}');
+        INSERT INTO public.profiles (id, display_name) VALUES
+          ('11111111-1111-4111-8111-111111111111', 'Supa Profile');
+      `);
+    } finally {
+      await setup.end();
+    }
+
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'postgres',
+      schemas: ['public', 'auth'],
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      targets: [{ mode: 'full', table: 'public.profiles' }],
+      virtualForeignKeys: [
+        {
+          id: 'supabase_profiles_auth_users',
+          fromTable: 'public.profiles',
+          fromColumns: ['id'],
+          toTable: 'auth.users',
+          toColumns: ['id'],
+          nullable: false,
+        },
+      ],
+      pii: [
+        {
+          table: 'auth.users',
+          column: 'raw_user_meta_data',
+          transformer: 'json_mask',
+          jsonPaths: [
+            { path: '$..email', transformer: 'email' },
+            { path: '$..full_name', transformer: 'full_name' },
+          ],
+        },
+        {
+          table: 'auth.users',
+          column: 'encrypted_password',
+          transformer: 'constant',
+          value: '$2a$10$graftdbdevonlypasswordhash000000000000000000000000000',
+        },
+      ],
+    });
+    expect(cfg.ok).toBe(true);
+    if (!cfg.ok) return;
+
+    const source = new PostgresSourceAdapter(supaUrl, ['public', 'auth']);
+    const sqliteOut = join(tempDir, 'supabase-live.sqlite');
+    try {
+      const schemaRes = await source.introspector.introspect(
+        { includeSchemas: ['public', 'auth'] },
+        new AbortController().signal,
+      );
+      if (!schemaRes.ok) throw new Error(schemaRes.error.message);
+      const resolver = createSqliteTableNameResolver(schemaRes.value);
+      const ddl = synthesizeSqliteDdl(schemaRes.value, { tableNameResolver: resolver });
+      const pullRes = await executePull(
+        {
+          source,
+          sink: new DirectSqliteSink({
+            sourcePath: supaUrl,
+            targetPath: sqliteOut,
+            ddlStatements: ddl,
+            tableNameResolver: resolver,
+          }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'direct-sqlite', secretBytes: Buffer.from('supa-v1', 'utf8') },
+        new AbortController().signal,
+      );
+      expect(pullRes.ok, pullRes.ok ? '' : JSON.stringify(pullRes.error)).toBe(true);
+    } finally {
+      await source.close();
+    }
+
+    const verify = await verifyArtifact(
+      { verifier: new SqliteDbVerifier(sqliteOut) },
+      {
+        targetKind: 'sqlite',
+        canaries: ['supa.canary@example.test', 'supa.meta@example.test', 'realprodhash'],
+      },
+      new AbortController().signal,
+    );
+    expect(verify.ok).toBe(true);
+    if (verify.ok) expect(verify.value.passed).toBe(true);
+  });
 });

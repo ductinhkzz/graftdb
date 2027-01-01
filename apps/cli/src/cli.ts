@@ -51,6 +51,7 @@ Init Options:
   --secret-env <ENV_VAR>               secretEnv reference written to YAML (default: GRAFTDB_SECRET)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
   --target-limit <1..500000>           Default sample limit per auto-selected target (default: 100)
+  --preset <supabase>                  Apply built-in schema preset (e.g. supabase: public+auth, virtual FK, JSONB rules)
   --sample                             Boost PII rule detection with bounded read-only samples
   --sample-limit <1..50>               Max sampled rows per table (default: 20)
   --env-file <path>                    Load environment variables from a specific .env file
@@ -79,6 +80,7 @@ Pull Options:
   --out <path>                         Output file (sql/sqlite) or directory (jsonl/ts-seed)
   --format <fmt>                       sql | jsonl | ts-seed | sqlite | postgres | mysql (default: sql)
   --framework <prisma|drizzle|generic> Seed script framework for ts-seed (default: generic)
+  --prisma-schema <path>               Path to schema.prisma for zero-glue Prisma seed mapping (auto-detects ./prisma/schema.prisma)
   --config <graftdb.yaml>              Declarative config file (env var references only)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
   --where <expr>                       Safe filter expression (e.g. "status = 'failed' AND org_id = 7")
