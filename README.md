@@ -60,8 +60,8 @@ pnpm run demo:ci-seed
     GRAFTDB_SOURCE_URL: ${{ secrets.STAGING_READONLY_URL }}
     GRAFTDB_SECRET: ${{ secrets.GRAFTDB_SEED_KEY }}
   run: |
-    npx graftdb pull --db-env GRAFTDB_SOURCE_URL --config ./graftdb.yaml --out ./prisma-seed --format ts-seed --framework prisma
-    npx graftdb verify --kind jsonl --target ./prisma-seed --canary "known.qa@internal.example"
+    npx @ghost-alpha/graftdb pull --db-env GRAFTDB_SOURCE_URL --config ./graftdb.yaml --out ./prisma-seed --format ts-seed --framework prisma
+    npx @ghost-alpha/graftdb verify --kind jsonl --target ./prisma-seed --canary "known.qa@internal.example"
 ```
 
 ### 3. Give AI Coding Agents a PII-Free Local Database Sandbox
@@ -79,7 +79,7 @@ pnpm run demo:ai-sandbox
 > **Pain:** Editing giant YAML configs blind when debugging a 200-table schema with hidden cycles and PII columns.
 
 ```bash
-node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
+npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
 ```
 
 - Binds strictly to `127.0.0.1`, uses a memory-only 256-bit `#token=` → `X-GraftDB-Token` header (`timingSafeEqual`), renders the topological FK DAG, highlights cyclic SCCs & deferred edges, previews real **Raw vs Anonymized** rows side by side, and saves comment-preserving `graftdb.yaml`.
@@ -102,24 +102,22 @@ Full methodology, scaling curves (`50 → 1,000` tables, `10k → 250k` rows), a
 
 ## Quickstart (4 Commands)
 
-Requires **Node.js >= 22.5.0** and **pnpm**.
+Requires **Node.js >= 22.5.0** (contributors running local repo demos can run `pnpm install && pnpm check`).
 
 ```bash
-pnpm install && pnpm check
-
 # 1. Inspect SQLite or PostgreSQL (read-only; env vars keep secrets out of shell history)
 export GRAFTDB_SOURCE_URL="postgres://user:pass@localhost:5432/app"
-node apps/cli/dist/cli.js inspect --db-env GRAFTDB_SOURCE_URL --sample
+npx @ghost-alpha/graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
 
 # 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres)
 export GRAFTDB_SECRET="replace-with-local-dev-secret"
-node apps/cli/dist/cli.js pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
+npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
 
 # 3. Verify RI, unique constraints, PII canaries & SHA-256 determinism
-node apps/cli/dist/cli.js verify --kind sql --target ./seed.sql --canary "real.user@example.test"
+npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary "real.user@example.test"
 
 # 4. Open local-first Visual Studio (127.0.0.1 only)
-node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
+npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
 ```
 
 ---
@@ -131,7 +129,7 @@ flowchart LR
   C["@ghost-alpha/graftdb-contracts<br/>(Zod, Schema IR, Filter AST)"]
   CORE["@ghost-alpha/graftdb-core<br/>(Pure Engine: Tarjan, Kahn, DSU,<br/>Two-Stage Subsetter, HMAC PII)"]
   ADAPT["@ghost-alpha/graftdb-adapters<br/>(SQLite, PostgreSQL, Sinks,<br/>Verifiers, YAML Config, Spill)"]
-  CLI["apps/cli (graftdb)<br/>(inspect | pull | verify | studio)"]
+  CLI["apps/cli (@ghost-alpha/graftdb)<br/>(inspect | pull | verify | studio)"]
   UI["apps/studio (@ghost-alpha/graftdb-studio)<br/>(React 19, Tailwind v4, shadcn v4,<br/>@xyflow/react SPA)"]
 
   C --> CORE

@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **CLI (`graftdb`):** Resolve symlinks via `realpathSync` before matching `import.meta.url` against `process.argv[1]` so `npx graftdb`, `node_modules/.bin/graftdb`, and global npm bin installs execute cleanly instead of exiting silently.
+- **CLI (`@ghost-alpha/graftdb`):** Resolve symlinks via `realpathSync` before matching `import.meta.url` against `process.argv[1]` so `npx @ghost-alpha/graftdb`, `node_modules/.bin/graftdb`, and global npm bin installs execute cleanly instead of exiting silently.
 
 ### Added
 
-- Package-scoped `README.md` documentation and public `publishConfig` (`access: "public"`) for `graftdb`, `@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, and `@ghost-alpha/graftdb-adapters`.
+- Package-scoped `README.md` documentation and public `publishConfig` (`access: "public"`) for `@ghost-alpha/graftdb`, `@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, and `@ghost-alpha/graftdb-adapters`.
 
 ## [0.1.0] - 2026-12-31
 

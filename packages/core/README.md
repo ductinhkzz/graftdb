@@ -8,10 +8,10 @@ Pure, zero-I/O graph planner, iterative Tarjan SCC cycle detector, Binary MinHea
 npm install @ghost-alpha/graftdb-core
 ```
 
-For the CLI and local-first Visual Studio, install [`graftdb`](https://www.npmjs.com/package/graftdb) instead:
+For the CLI and local-first Visual Studio, install [`@ghost-alpha/graftdb`](https://www.npmjs.com/package/@ghost-alpha/graftdb) instead:
 
 ```bash
-npx graftdb --help
+npx @ghost-alpha/graftdb --help
 ```
 
 ## Documentation

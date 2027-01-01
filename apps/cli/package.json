@@ -1,5 +1,5 @@
 {
-  "name": "graftdb",
+  "name": "@ghost-alpha/graftdb",
   "version": "0.1.1",
   "description": "Local-first Visual Database Subsetter, Deterministic PII Anonymizer & Seed Studio",
   "keywords": [

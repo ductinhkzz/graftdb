@@ -3,7 +3,7 @@
 GraftDB follows a strict **Clean / Hexagonal** monorepo layout with one-way dependency arrows:
 
 ```text
-@ghost-alpha/graftdb-contracts  <--  @ghost-alpha/graftdb-core  <--  @ghost-alpha/graftdb-adapters  <--  apps/cli (graftdb)
+@ghost-alpha/graftdb-contracts  <--  @ghost-alpha/graftdb-core  <--  @ghost-alpha/graftdb-adapters  <--  apps/cli (@ghost-alpha/graftdb)
         ^                                                                    ^
         └──────────────────────  apps/studio (@ghost-alpha/graftdb-studio)  ─────────────┘ (loopback HTTP/SSE)
 ```

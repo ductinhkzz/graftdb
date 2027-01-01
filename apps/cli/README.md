@@ -6,24 +6,24 @@ GraftDB pulls **small, referentially intact, deterministically anonymized databa
 
 ![GraftDB Studio — interactive FK DAG, cyclic edge resolution, and live side-by-side PII preview](https://raw.githubusercontent.com/ductinhkzz/graftdb/main/docs/assets/studio-preview.png)
 
-## Quickstart (`npx`)
+## Quickstart (`npx` or global install)
 
-Requires **Node.js >= 22.5.0**.
+Requires **Node.js >= 22.5.0**. Install globally (`npm install -g @ghost-alpha/graftdb`) to run `graftdb` directly, or invoke via `npx`:
 
 ```bash
 # 1. Inspect SQLite or PostgreSQL (read-only; env vars keep secrets out of shell history)
 export GRAFTDB_SOURCE_URL="postgres://user:pass@localhost:5432/app"
-npx graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
+npx @ghost-alpha/graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
 
 # 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres)
 export GRAFTDB_SECRET="replace-with-local-dev-secret"
-npx graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
+npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
 
 # 3. Verify referential integrity, unique constraints, PII canaries & SHA-256 determinism
-npx graftdb verify --kind sql --target ./seed.sql --canary "real.user@example.test"
+npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary "real.user@example.test"
 
 # 4. Open local-first Visual Studio (bound strictly to 127.0.0.1)
-npx graftdb studio --db ./app.sqlite --config ./graftdb.yaml
+npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
 ```
 
 ## Key Highlights

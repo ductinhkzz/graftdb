@@ -9,7 +9,7 @@ Strict one-way dependencies (zero circular imports):
 - `packages/contracts` (`@ghost-alpha/graftdb-contracts`) — Shared types, Zod schemas, branded IDs, Filter AST, error unions.
 - `packages/core` (`@ghost-alpha/graftdb-core`) — Pure domain logic and consumer-owned ports. **Never import `node:*`, filesystem APIs, database drivers, HTTP servers, or UI frameworks here.**
 - `packages/adapters` (`@ghost-alpha/graftdb-adapters`) — Concrete I/O implementations of core ports (`node:sqlite`, PostgreSQL, sinks, verifiers, YAML config, crypto).
-- `apps/cli` (`graftdb`) — Composition root, CLI commands, and hardened loopback Studio server.
+- `apps/cli` (`@ghost-alpha/graftdb`) — Composition root, CLI commands, and hardened loopback Studio server.
 - `apps/studio` (`@ghost-alpha/graftdb-studio`) — Local-first visual SPA (`React 19`, `Tailwind CSS v4`, `shadcn v4 base-mira`, `@xyflow/react`). Uses lowercase `kebab-case` filenames.
 
 Always import sibling packages through their public package entrypoint (`@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, `@ghost-alpha/graftdb-adapters`), never deep internal source paths.

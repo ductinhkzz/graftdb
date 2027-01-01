@@ -10,10 +10,10 @@ npm install @ghost-alpha/graftdb-adapters
 
 Requires **Node.js >= 22.5.0**.
 
-For the CLI and local-first Visual Studio, install [`graftdb`](https://www.npmjs.com/package/graftdb) instead:
+For the CLI and local-first Visual Studio, install [`@ghost-alpha/graftdb`](https://www.npmjs.com/package/@ghost-alpha/graftdb) instead:
 
 ```bash
-npx graftdb --help
+npx @ghost-alpha/graftdb --help
 ```
 
 ## Documentation

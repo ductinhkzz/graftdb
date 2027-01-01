@@ -8,10 +8,10 @@ Canonical Schema IR, branded identifiers, Zod-validated `graftdb.yaml` configura
 npm install @ghost-alpha/graftdb-contracts
 ```
 
-For the CLI and local-first Visual Studio, install [`graftdb`](https://www.npmjs.com/package/graftdb) instead:
+For the CLI and local-first Visual Studio, install [`@ghost-alpha/graftdb`](https://www.npmjs.com/package/@ghost-alpha/graftdb) instead:
 
 ```bash
-npx graftdb --help
+npx @ghost-alpha/graftdb --help
 ```
 
 ## Documentation
