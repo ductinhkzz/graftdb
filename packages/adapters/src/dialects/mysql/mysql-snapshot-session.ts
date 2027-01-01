@@ -39,7 +39,7 @@ function toMysqlParam(value: CellValue): unknown {
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === 'object') return JSON.stringify(value.json);
+  if (typeof value === 'object') return JSON.stringify(value.json) ?? 'null';
   return value;
 }
 

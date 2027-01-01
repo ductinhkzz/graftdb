@@ -32,6 +32,23 @@ export function quoteMysqlTable(tableId: TableId): string {
   return `${quoteMysqlIdentifier(schema)}.${quoteMysqlIdentifier(name)}`;
 }
 
+/** Returns true when `insertionOrder` spans more than one distinct schema/database qualifier. */
+export function hasMultipleMysqlSchemas(insertionOrder: readonly TableId[]): boolean {
+  const schemas = new Set<string>();
+  for (const id of insertionOrder) {
+    const { schema } = splitMysqlTableId(id);
+    if (schema !== null) schemas.add(schema);
+    if (schemas.size > 1) return true;
+  }
+  return false;
+}
+
+/** Quotes a MySQL table with its database qualifier only when multiple databases are exported. */
+export function quoteMysqlTableQualified(tableId: TableId, qualifySchema: boolean): string {
+  if (qualifySchema) return quoteMysqlTable(tableId);
+  return quoteMysqlIdentifier(splitMysqlTableId(tableId).name);
+}
+
 const SENSITIVE_QUERY_PARAM = /^(password|sslpassword|sslkey|token|secret)$/i;
 
 /**

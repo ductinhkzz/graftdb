@@ -13,7 +13,11 @@ import type {
   TableId,
 } from '@ghost-alpha/graftdb-contracts';
 import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
-import { quoteMysqlIdentifier, quoteMysqlTable } from '../dialects/mysql/mysql-quote.js';
+import {
+  hasMultipleMysqlSchemas,
+  quoteMysqlIdentifier,
+  quoteMysqlTableQualified,
+} from '../dialects/mysql/mysql-quote.js';
 import { quotePgIdentifier, quotePgTable } from '../dialects/postgres/pg-quote.js';
 import type { SerialColumnRef } from '../dialects/postgres/pg-snapshot-session.js';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';
@@ -120,30 +124,6 @@ export function formatMysqlLiteral(value: CellValue): string {
   return `CAST('${escapeMysqlString(jsonText)}' AS JSON)`;
 }
 
-function splitTableSchema(tableId: TableId): {
-  readonly schema: string | null;
-  readonly name: string;
-} {
-  const dotIdx = tableId.indexOf('.');
-  if (dotIdx <= 0) return { schema: null, name: tableId };
-  return { schema: tableId.slice(0, dotIdx), name: tableId.slice(dotIdx + 1) };
-}
-
-function hasMultipleSchemas(insertionOrder: readonly TableId[]): boolean {
-  const schemas = new Set<string>();
-  for (const id of insertionOrder) {
-    const { schema } = splitTableSchema(id);
-    if (schema !== null) schemas.add(schema);
-    if (schemas.size > 1) return true;
-  }
-  return false;
-}
-
-function quoteMysqlTableForDump(tableId: TableId, qualifySchema: boolean): string {
-  if (qualifySchema) return quoteMysqlTable(tableId);
-  return quoteMysqlIdentifier(splitTableSchema(tableId).name);
-}
-
 interface SqlDialectFormatter {
   readonly label: string;
   readonly quoteTable: (tableId: TableId, qualifySchema: boolean) => string;
@@ -201,7 +181,7 @@ const SQL_FORMATTERS: Record<DialectKind, SqlDialectFormatter> = {
   },
   mysql: {
     label: 'MySQL',
-    quoteTable: quoteMysqlTableForDump,
+    quoteTable: quoteMysqlTableQualified,
     quoteColumn: quoteMysqlIdentifier,
     formatLiteral: formatMysqlLiteral,
     preamble: (opts) => [
@@ -259,7 +239,7 @@ export class SqlDumpSink implements ExportSink {
     this.stream = stream;
     this.beginOptions = beginOptions;
     // Omit single-DB qualifier in MySQL dumps so they replay cleanly into any target database.
-    this.qualifySchema = hasMultipleSchemas(insertionOrder);
+    this.qualifySchema = hasMultipleMysqlSchemas(insertionOrder);
 
     const lines: string[] = [...this.formatter.preamble(beginOptions)];
     if (this.options.ddlStatements !== undefined && this.options.ddlStatements.length > 0) {

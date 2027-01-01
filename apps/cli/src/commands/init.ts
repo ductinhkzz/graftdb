@@ -9,6 +9,15 @@ import {
   type TableId,
   type TargetRule,
 } from '@ghost-alpha/graftdb-contracts';
+import { inspectSchema, type SchemaIntrospector } from '@ghost-alpha/graftdb-core';
+import {
+  MysqlSchemaIntrospector,
+  PostgresSchemaIntrospector,
+  SqliteSchemaIntrospector,
+  parseMysqlDatabaseName,
+  saveGraftConfigFile,
+} from '@ghost-alpha/graftdb-adapters';
+import type { IoStreams } from './inspect.js';
 
 const PII_CATEGORY_TRANSFORMER: Readonly<Record<PiiCategory, PiiRule['transformer']>> = {
   email: 'email',
@@ -25,15 +34,6 @@ const PII_CATEGORY_TRANSFORMER: Readonly<Record<PiiCategory, PiiRule['transforme
   date_of_birth: 'date_shift',
   secret_token: 'redact',
 };
-import { inspectSchema, type SchemaIntrospector } from '@ghost-alpha/graftdb-core';
-import {
-  MysqlSchemaIntrospector,
-  PostgresSchemaIntrospector,
-  SqliteSchemaIntrospector,
-  parseMysqlDatabaseName,
-  saveGraftConfigFile,
-} from '@ghost-alpha/graftdb-adapters';
-import type { IoStreams } from './inspect.js';
 
 function parseDialect(raw: string | undefined, dbTarget: string): DialectKind | null {
   if (raw === 'sqlite' || raw === 'postgres' || raw === 'mysql') return raw;
@@ -210,8 +210,17 @@ export async function runInitCommand(
       return 1;
     }
 
+    // Reuse the single introspected schema inside inspectSchema without querying the DB twice.
+    const cachedIntrospector: SchemaIntrospector = {
+      capabilities: introspector.capabilities,
+      introspect: () => Promise.resolve(rawRes),
+      sampleColumnValues: (table, columns, limit, sig) =>
+        introspector.sampleColumnValues(table, columns, limit, sig),
+      close: () => introspector.close(),
+    };
+
     const inspectRes = await inspectSchema(
-      { introspector },
+      { introspector: cachedIntrospector },
       {
         onUnbreakableCycle: 'error',
         samplePii: parsed.values.sample,

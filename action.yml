@@ -82,8 +82,9 @@ runs:
         INPUT_EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
         INPUT_INCLUDE_DDL: ${{ inputs.include-ddl }}
       run: |
-        node -e '
+        node --input-type=module -e '
           import { execFileSync } from "node:child_process";
+          import { randomBytes } from "node:crypto";
           import { appendFileSync } from "node:fs";
           import { resolve } from "node:path";
 
@@ -110,15 +111,15 @@ runs:
           }
 
           const pkgSpec = `@ghost-alpha/graftdb@${version}`;
-          const verifyKindMap = {
-            "ts-seed": "jsonl",
-            "jsonl": "jsonl",
-            "sql": "sql",
-            "sqlite": "sqlite",
-            "direct-sqlite": "sqlite",
-          };
-          const verifyKind = verifyKindMap[format];
-          if (!verifyKind) {
+          const verifyKindMap = new Map([
+            ["ts-seed", "jsonl"],
+            ["jsonl", "jsonl"],
+            ["sql", "sql"],
+            ["sqlite", "sqlite"],
+            ["direct-sqlite", "sqlite"],
+          ]);
+          const verifyKind = verifyKindMap.get(format);
+          if (verifyKind === undefined) {
             throw new Error(`Unsupported format "${format}" for GitHub Action verification.`);
           }
 
@@ -162,9 +163,17 @@ runs:
           const report = JSON.parse(verifyStdout);
           const githubOutput = process.env.GITHUB_OUTPUT;
           if (githubOutput) {
-            appendFileSync(githubOutput, `digest=${String(report.digest ?? "")}\n`);
-            appendFileSync(githubOutput, `passed=${String(Boolean(report.passed))}\n`);
-            appendFileSync(githubOutput, `out_path=${outPath}\n`);
+            const writeOutput = (name, rawValue) => {
+              const value = String(rawValue);
+              let delimiter = `EOF_${randomBytes(16).toString("hex")}`;
+              while (value.includes(delimiter)) {
+                delimiter = `EOF_${randomBytes(16).toString("hex")}`;
+              }
+              appendFileSync(githubOutput, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
+            };
+            writeOutput("digest", report.digest ?? "");
+            writeOutput("passed", Boolean(report.passed));
+            writeOutput("out_path", outPath);
           }
           if (!report.passed) {
             console.error(verifyStdout);

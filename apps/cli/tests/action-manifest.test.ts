@@ -23,6 +23,9 @@ describe('reusable GitHub Action manifest (action.yml)', () => {
     expect(runBlock).not.toContain('${{ inputs.');
     expect(runBlock).not.toContain('${{');
     expect(content).toContain('INPUT_CANARIES: ${{ inputs.canaries }}');
+    expect(content).toContain('node --input-type=module -e');
+    expect(content).toContain('new Map([');
+    expect(content).toContain('EOF_${randomBytes(16).toString("hex")}');
     expect(content).toContain('execFileSync("npx"');
   });
 });

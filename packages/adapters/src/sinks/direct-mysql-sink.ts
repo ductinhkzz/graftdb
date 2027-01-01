@@ -10,8 +10,9 @@ import type {
 } from '@ghost-alpha/graftdb-contracts';
 import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import {
+  hasMultipleMysqlSchemas,
   quoteMysqlIdentifier,
-  quoteMysqlTable,
+  quoteMysqlTableQualified,
   redactMysqlUrl,
   validateMysqlTargetSafety,
 } from '../dialects/mysql/mysql-quote.js';
@@ -24,7 +25,7 @@ function toMysqlParam(value: CellValue): unknown {
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === 'object') return JSON.stringify(value.json);
+  if (typeof value === 'object') return JSON.stringify(value.json) ?? 'null';
   return value;
 }
 
@@ -32,30 +33,6 @@ export interface DirectMysqlSinkOptions {
   readonly sourceUrl: string;
   readonly targetUrl: string;
   readonly allowRemoteTarget?: boolean;
-}
-
-function splitTableSchema(tableId: TableId): {
-  readonly schema: string | null;
-  readonly name: string;
-} {
-  const dotIdx = tableId.indexOf('.');
-  if (dotIdx <= 0) return { schema: null, name: tableId };
-  return { schema: tableId.slice(0, dotIdx), name: tableId.slice(dotIdx + 1) };
-}
-
-function hasMultipleSchemas(insertionOrder: readonly TableId[]): boolean {
-  const schemas = new Set<string>();
-  for (const id of insertionOrder) {
-    const { schema } = splitTableSchema(id);
-    if (schema !== null) schemas.add(schema);
-    if (schemas.size > 1) return true;
-  }
-  return false;
-}
-
-function quoteTargetTable(tableId: TableId, qualifySchema: boolean): string {
-  if (qualifySchema) return quoteMysqlTable(tableId);
-  return quoteMysqlIdentifier(splitTableSchema(tableId).name);
 }
 
 /**
@@ -80,7 +57,7 @@ export class DirectMysqlSink implements ExportSink {
       throw new Error('Direct MySQL export cancelled before begin');
     }
     // Omit single-DB qualifier so rows insert into the target URL's database rather than source DB.
-    this.qualifySchema = hasMultipleSchemas(insertionOrder);
+    this.qualifySchema = hasMultipleMysqlSchemas(insertionOrder);
 
     const safety = validateMysqlTargetSafety(
       this.options.sourceUrl,
@@ -129,7 +106,7 @@ export class DirectMysqlSink implements ExportSink {
     const connection = this.connection;
     if (connection === null || rows.length === 0 || columns.length === 0) return;
 
-    const quotedTable = quoteTargetTable(table, this.qualifySchema);
+    const quotedTable = quoteMysqlTableQualified(table, this.qualifySchema);
     const quotedCols = columns.map(quoteMysqlIdentifier).join(', ');
     const maxRowsPerQuery = Math.max(1, Math.floor(MYSQL_MAX_PARAMS / columns.length));
 
@@ -170,7 +147,7 @@ export class DirectMysqlSink implements ExportSink {
       if (signal.aborted) {
         throw new Error('Direct MySQL export cancelled during deferred updates');
       }
-      const quotedTable = quoteTargetTable(record.table, this.qualifySchema);
+      const quotedTable = quoteMysqlTableQualified(record.table, this.qualifySchema);
       const fkEntries = Object.entries(record.fkUpdates);
       const params: unknown[] = [];
       const setSql = fkEntries
