@@ -218,12 +218,12 @@ jobs:
             gh release upload "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" --clobber
           elif [ "$HAS_NOTES" = "true" ]; then
             gh release create "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" \
-              --title "GraftDB ${TAG}" \
+              --title "$TAG" \
               --latest \
               --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" "$TAR_DIR/$CLI_TGZ" "$TAR_DIR/SHA256SUMS.txt" \
-              --title "GraftDB ${TAG}" \
+              --title "$TAG" \
               --latest \
               --generate-notes
           fi
