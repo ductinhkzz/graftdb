@@ -1,6 +1,6 @@
 # GraftDB Benchmarks & Hard Evidence
 
-Every number below was measured directly by running `apps/cli/scripts/benchmark.mjs` against real SQLite databases (`node:sqlite`) and a live **PostgreSQL 17** container (`postgres:17-alpine`) on **2026-12-31**. No extrapolated or synthetic timing numbers.
+Every number below was measured directly by running `apps/cli/scripts/benchmark.mjs` against real SQLite databases (`node:sqlite`), a live **PostgreSQL 17** container (`postgres:17-alpine`), and a live **MySQL 8.4** container (`mysql:8.4`). No extrapolated or synthetic timing numbers.
 
 ## Test Environment
 
@@ -10,6 +10,7 @@ Every number below was measured directly by running `apps/cli/scripts/benchmark.
 | **OS / Arch**  | `darwin-arm64`                                           |
 | **CPU**        | Apple M1 Pro (10 cores)                                  |
 | **PostgreSQL** | `postgres:17-alpine` (Docker loopback `127.0.0.1:55433`) |
+| **MySQL**      | `mysql:8.4` (Docker loopback `127.0.0.1:33306`)          |
 
 ## Reproduce Locally
 
@@ -26,6 +27,16 @@ GRAFTDB_BENCH_PG_URL="postgres://graftdb:graftdb@127.0.0.1:55433/graftdb_bench" 
   node apps/cli/scripts/benchmark.mjs
 
 docker rm -f graftdb-bench-pg
+
+# Optional Suite 6 (Live MySQL 8.4 50,000-row cyclic-FK pull)
+docker run -d --rm --name graftdb-bench-mysql \
+  -e MYSQL_ROOT_PASSWORD=graftpass -e MYSQL_DATABASE=graftdb_bench \
+  -p 127.0.0.1:33306:3306 mysql:8.4
+
+GRAFTDB_BENCH_MYSQL_URL="mysql://root:graftpass@127.0.0.1:33306/graftdb_bench?allowPublicKeyRetrieval=true" \
+  node apps/cli/scripts/benchmark.mjs --no-assert
+
+docker rm -f graftdb-bench-mysql
 ```
 
 ---
@@ -91,9 +102,18 @@ Real ephemeral `postgres:17-alpine` container (`orgs ↔ users` with `DEFERRABLE
 
 ---
 
+## 6. Live MySQL 8.4 Benchmark (50,000 Rows)
+
+Real ephemeral `mysql:8.4` container (`orgs ↔ users` cyclic FK, `orders`, `order_items`). Executed via `MysqlSourceAdapter` (`REPEATABLE READ WITH CONSISTENT SNAPSHOT` + O(N) keyset paging) → `SqlDumpSink` (MySQL dialect with Phase 2 deferred updates and unqualified single-DB table names).
+
+| Engine        | Total Rows |   Duration |         Throughput | Dump Size | Canary Scan    | SHA-256                 |
+| :------------ | ---------: | ---------: | -----------------: | --------: | :------------- | :---------------------- |
+| **MySQL 8.4** |     50,000 | **382 ms** | **131,018 rows/s** |   5.76 MB | **0 canaries** | `65b313e16c08…34ddb1c1` |
+
+---
+
 ## Honest Scope & Limitations
 
-- These benchmarks use local loopback databases (`node:sqlite` and Docker `postgres:17-alpine` on Apple M1 Pro). Over a WAN connection to a remote staging RDS instance, throughput will be network-bound rather than CPU-bound.
-- MySQL/MariaDB adapter is not yet implemented (`contracts` schema already reserves `'mysql'`).
+- These benchmarks use local loopback databases (`node:sqlite`, Docker `postgres:17-alpine`, and Docker `mysql:8.4` on Apple M1 Pro). Over a WAN connection to a remote staging RDS instance, throughput will be network-bound rather than CPU-bound.
 - Studio UI is local-first (`127.0.0.1`) and designed for developer workstations, not multi-tenant hosted deployment.
 - **Stage 1 key closure** keeps compact encoded primary keys (`Set<EncodedTupleKey>`) in memory so Stage 2 can export in canonical deterministic order; schemas pulling tens of millions of unique keys into a single subset should use `caps.maxTotalRows` or targeted `where` filters.

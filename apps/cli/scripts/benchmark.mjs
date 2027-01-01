@@ -15,11 +15,13 @@ import {
 import { classifySchemaPii, executePull, planSchema } from '@ghost-alpha/graftdb-core';
 import {
   FileBackedDeferredUpdateStore,
+  MysqlSourceAdapter,
   PostgresSourceAdapter,
   SqlDumpSink,
   SqlDumpVerifier,
   SqliteSourceAdapter,
   nodeHmacSha256,
+  parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
 
 const SQLITE_CAPABILITIES = {
@@ -508,12 +510,175 @@ function parsePgUrlArg(argv) {
   return process.env['GRAFTDB_BENCH_PG_URL'];
 }
 
+function parseMysqlUrlArg(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--mysql-url' && argv[i + 1] !== undefined) {
+      return argv[i + 1];
+    }
+  }
+  return process.env['GRAFTDB_BENCH_MYSQL_URL'];
+}
+
+async function runMysqlBenchmark(mysqlUrl, tempDir) {
+  const requireFromAdapters = createRequire(
+    new URL('../../../packages/adapters/package.json', import.meta.url),
+  );
+  const { createPool } = requireFromAdapters('mysql2/promise');
+  const dbName = parseMysqlDatabaseName(mysqlUrl) ?? 'graftdb_bench';
+  const pool = createPool({ uri: mysqlUrl, connectionLimit: 1, multipleStatements: false });
+  const conn = await pool.getConnection();
+  try {
+    const setupStatements = [
+      'SET FOREIGN_KEY_CHECKS = 0',
+      'DROP TABLE IF EXISTS order_items',
+      'DROP TABLE IF EXISTS orders',
+      'DROP TABLE IF EXISTS users',
+      'DROP TABLE IF EXISTS orgs',
+      `CREATE TABLE orgs (
+        id INT PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        owner_id INT NULL
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE users (
+        id INT PRIMARY KEY,
+        org_id INT NOT NULL,
+        email VARCHAR(120) NOT NULL,
+        full_name VARCHAR(120) NOT NULL,
+        phone VARCHAR(32) NULL,
+        ip_address VARCHAR(64) NULL,
+        UNIQUE KEY uq_users_email (email),
+        CONSTRAINT fk_users_org FOREIGN KEY (org_id) REFERENCES orgs(id)
+      ) ENGINE=InnoDB`,
+      `ALTER TABLE orgs ADD CONSTRAINT fk_orgs_owner FOREIGN KEY (owner_id) REFERENCES users(id)`,
+      `CREATE TABLE orders (
+        id INT PRIMARY KEY,
+        user_id INT NOT NULL,
+        total_cents INT NOT NULL,
+        status VARCHAR(32) NOT NULL,
+        CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id)
+      ) ENGINE=InnoDB`,
+      `CREATE TABLE order_items (
+        id INT PRIMARY KEY,
+        order_id INT NOT NULL,
+        sku VARCHAR(64) NOT NULL,
+        qty INT NOT NULL,
+        unit_price_cents INT NOT NULL,
+        CONSTRAINT fk_oi_order FOREIGN KEY (order_id) REFERENCES orders(id)
+      ) ENGINE=InnoDB`,
+      'SET FOREIGN_KEY_CHECKS = 1',
+      'SET @@cte_max_recursion_depth = 50000',
+      `INSERT INTO orgs (id, name, owner_id)
+       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 500)
+       SELECT n, CONCAT('Organization ', n), NULL FROM seq`,
+      `INSERT INTO users (id, org_id, email, full_name, phone, ip_address)
+       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 4500)
+       SELECT n, ((n - 1) % 500) + 1, CONCAT('person', n, '@synthetic.example'),
+              CONCAT('Synthetic User ', n),
+              CONCAT('+1-555-', LPAD(MOD(n, 10000), 4, '0')),
+              CONCAT('10.', MOD(n, 250), '.', MOD(FLOOR(n / 250), 250), '.', MOD(n * 7, 250))
+       FROM seq`,
+      'UPDATE orgs SET owner_id = ((id - 1) * 9) + 1',
+      `INSERT INTO orders (id, user_id, total_cents, status)
+       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 15000)
+       SELECT n, ((n - 1) % 4500) + 1, 1000 + MOD(n, 9000), IF(MOD(n, 3) = 0, 'paid', 'pending')
+       FROM seq`,
+      `INSERT INTO order_items (id, order_id, sku, qty, unit_price_cents)
+       WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 30000)
+       SELECT n, ((n - 1) % 15000) + 1, CONCAT('SKU-', MOD(n, 500) + 1), MOD(n, 5) + 1, 250 + MOD(n, 2000)
+       FROM seq`,
+    ];
+    await setupStatements.reduce(
+      (chain, stmt) => chain.then(() => conn.query(stmt).then(() => undefined)),
+      Promise.resolve(),
+    );
+  } finally {
+    conn.release();
+    await pool.end();
+  }
+
+  const source = new MysqlSourceAdapter(mysqlUrl, [dbName]);
+  const spillStore = new FileBackedDeferredUpdateStore(10_000);
+  const outPath = join(tempDir, 'mysql-50k.sql');
+  const controller = new AbortController();
+
+  const built = parseGraftConfig({
+    version: 1,
+    dialect: 'mysql',
+    sourceEnv: 'GRAFTDB_BENCH_MYSQL_URL',
+    secretEnv: 'GRAFTDB_SECRET',
+    onUnbreakableCycle: 'error',
+    caps: {
+      maxRowsPerTable: 100_000,
+      maxTotalRows: 100_000,
+      maxDepth: 8,
+      defaultChildLimit: 1000,
+    },
+    targets: [{ mode: 'full', table: `${dbName}.order_items` }],
+  });
+  if (!built.ok) throw new Error(built.error.message);
+
+  let peakRssBytes = process.memoryUsage().rss;
+  const sampleRss = () => {
+    const cur = process.memoryUsage().rss;
+    if (cur > peakRssBytes) peakRssBytes = cur;
+  };
+
+  try {
+    const sink = new SqlDumpSink({ outputPath: outPath, dialect: 'mysql' });
+    const startMs = performance.now();
+    const res = await executePull(
+      {
+        source,
+        sink,
+        hmacSha256: nodeHmacSha256,
+        spillStore,
+        onProgress: sampleRss,
+      },
+      {
+        config: built.value,
+        format: 'sql',
+        secretBytes: Buffer.from('graftdb-benchmark-secret-key-v1', 'utf8'),
+        autoAnonymizeDetected: true,
+        batchSize: 2000,
+      },
+      controller.signal,
+    );
+    const durationMs = performance.now() - startMs;
+    sampleRss();
+    if (!res.ok) throw new Error(`MySQL pull failed [${res.error.code}]: ${res.error.message}`);
+
+    const verifier = new SqlDumpVerifier(outPath);
+    const canaryRes = await verifier.scanForCanaries(
+      ['person1@synthetic.example'],
+      controller.signal,
+    );
+    await verifier.close();
+
+    const fileStats = await stat(outPath);
+    const digest = await sha256File(outPath);
+    return {
+      totalRows: res.value.totalRows,
+      deferredUpdateCount: res.value.deferredUpdateCount,
+      anonymizedColumnCount: res.value.anonymizedColumnCount,
+      durationMs: Math.round(durationMs),
+      rowsPerSec: Math.round(res.value.totalRows / (durationMs / 1000)),
+      peakRssMb: Number((peakRssBytes / (1024 * 1024)).toFixed(1)),
+      outputMb: Number((fileStats.size / (1024 * 1024)).toFixed(2)),
+      canaryLeaks: canaryRes.ok && canaryRes.value.passed ? 0 : -1,
+      sha256: digest,
+    };
+  } finally {
+    await source.close();
+  }
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   const args = new Set(argv);
   const jsonOutput = args.has('--json');
   const assertBudgets = !args.has('--no-assert');
   const pgUrl = parsePgUrlArg(argv);
+  const mysqlUrl = parseMysqlUrlArg(argv);
 
   // Suite 1: Schema complexity scaling (50 -> 1,000 tables with cyclic SCCs)
   const schemaScales = [50, 200, 500, 1000];
@@ -582,8 +747,10 @@ async function main() {
     const detRunB = await runSqlitePull(db50kPath, join(tempDir, 'det-b.sql'), null);
     const deterministic = detRunA.sha256 === detRunB.sha256;
 
-    // Suite 4: Optional live PostgreSQL benchmark
+    // Suite 5: Optional live PostgreSQL benchmark
     const postgres50k = pgUrl !== undefined ? await runPostgresBenchmark(pgUrl, tempDir) : null;
+    // Suite 6: Optional live MySQL 8+ benchmark
+    const mysql50k = mysqlUrl !== undefined ? await runMysqlBenchmark(mysqlUrl, tempDir) : null;
 
     const cpuInfo = cpus()[0];
     const report = {
@@ -607,6 +774,7 @@ async function main() {
         deterministic,
       },
       postgres50k,
+      mysql50k,
     };
 
     if (jsonOutput) {
@@ -644,6 +812,14 @@ async function main() {
           `   SHA-256: ${postgres50k.sha256}`,
         );
       }
+      if (mysql50k !== null) {
+        lines.push(
+          ``,
+          `6. Live MySQL 8.4 (50,000 rows, REPEATABLE READ CONSISTENT SNAPSHOT + keyset paging)`,
+          `   Rows: ${mysql50k.totalRows.toLocaleString('en-US')} | ${mysql50k.durationMs} ms | ${mysql50k.rowsPerSec.toLocaleString('en-US')} rows/s | ${mysql50k.peakRssMb} MB RSS | ${mysql50k.outputMb} MB dump | ${mysql50k.canaryLeaks === 0 ? '0 canaries' : 'CANARY LEAK'}`,
+          `   SHA-256: ${mysql50k.sha256}`,
+        );
+      }
       process.stdout.write(`${lines.join('\n')}\n`);
     }
 
@@ -663,6 +839,9 @@ async function main() {
       }
       if (postgres50k !== null && postgres50k.canaryLeaks !== 0) {
         failures.push('PostgreSQL benchmark canary leak check failed');
+      }
+      if (mysql50k !== null && mysql50k.canaryLeaks !== 0) {
+        failures.push('MySQL benchmark canary leak check failed');
       }
       if (failures.length > 0) {
         process.stderr.write(`Benchmark budget failures:\n- ${failures.join('\n- ')}\n`);

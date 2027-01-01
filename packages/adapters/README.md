@@ -1,6 +1,6 @@
 # `@ghost-alpha/graftdb-adapters`
 
-SQLite (`node:sqlite`) and PostgreSQL (`pg` + `pg-cursor`) read-only introspectors, pinned snapshot sessions, streaming export sinks (`sql`, `jsonl`, `ts-seed`, `sqlite`, `postgres`), comment-preserving YAML config writer, disk-backed deferred update spill store, and artifact verifiers for [GraftDB](https://github.com/ductinhkzz/graftdb).
+SQLite (`node:sqlite`), PostgreSQL (`pg` + `pg-cursor`), and MySQL 8+ / MariaDB (`mysql2/promise`) read-only introspectors, pinned snapshot sessions, streaming export sinks (`sql`, `jsonl`, `ts-seed`, `sqlite`, `postgres`, `mysql`), comment-preserving YAML config writer, disk-backed deferred update spill store, and artifact verifiers for [GraftDB](https://github.com/ductinhkzz/graftdb).
 
 ## Install
 

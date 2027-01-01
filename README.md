@@ -2,7 +2,7 @@
 
 **Stop downloading 200 GB prod dumps, leaking customer PII, or maintaining brittle `seed.ts` scripts.**
 
-GraftDB pulls **small, referentially intact, deterministically anonymized database subsets** from SQLite or PostgreSQL directly on your machine — breaking circular foreign keys automatically, preserving cross-table joins, generating streaming **Prisma / Drizzle** seeds, and verifying **zero PII leaks** in CI.
+GraftDB pulls **small, referentially intact, deterministically anonymized database subsets** from **SQLite, PostgreSQL, or MySQL 8+** directly on your machine — breaking circular foreign keys automatically, preserving cross-table joins, generating streaming **Prisma / Drizzle** seeds, and verifying **zero PII leaks** in CI.
 
 [![CI](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml/badge.svg)](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/%40ghost-alpha%2Fgraftdb.svg?color=cb3837&logo=npm)](https://www.npmjs.com/package/@ghost-alpha/graftdb)
@@ -53,16 +53,21 @@ pnpm run demo:ci-seed
 ```
 
 - **Measured result:** Generates a streaming `seed.ts` + `data/*.jsonl` + `manifest.json` across two independent runs with **identical SHA-256 (`7025eebfea95069f…`)** — byte-for-byte deterministic CI seeds, zero PII leaks.
-- Wire straight into GitHub Actions to block PII regressions on every PR:
+- Wire straight into GitHub Actions using the reusable [`action.yml`](./action.yml) to block PII regressions on every PR:
 
 ```yaml
 - name: Generate deterministic seed & verify zero PII leaks
+  uses: ductinhkzz/graftdb@v0.2.0
   env:
     GRAFTDB_SOURCE_URL: ${{ secrets.STAGING_READONLY_URL }}
     GRAFTDB_SECRET: ${{ secrets.GRAFTDB_SEED_KEY }}
-  run: |
-    npx @ghost-alpha/graftdb pull --db-env GRAFTDB_SOURCE_URL --config ./graftdb.yaml --out ./prisma-seed --format ts-seed --framework prisma
-    npx @ghost-alpha/graftdb verify --kind jsonl --target ./prisma-seed --canary "known.qa@internal.example"
+  with:
+    config: ./graftdb.yaml
+    format: ts-seed
+    framework: prisma
+    out: ./prisma-seed
+    canaries: |
+      known.qa@internal.example
 ```
 
 ### 3. Give AI Coding Agents a PII-Free Local Database Sandbox
@@ -96,21 +101,25 @@ Full methodology, scaling curves (`50 → 1,000` tables, `10k → 250k` rows), a
 | **Full 250k dump vs. 5% bug-repro subset**           | **88.3% smaller** (`29.54 MB → 3.46 MB`) · **7.4× faster** (`1,346 ms → 182 ms`)           |
 | **250,000-row SQLite pull + HMAC-SHA256 + SQL dump** | **185,801 rows/s** (`1,346 ms`; standalone peak RSS **252.7 MB**)                          |
 | **Live PostgreSQL 17 (50,000 cyclic-FK rows)**       | **152,316 rows/s** (`328 ms`, `REPEATABLE READ READ ONLY` + `pg-cursor`, **0 canaries**)   |
+| **Live MySQL 8.4 (50,000 cyclic-FK rows)**           | **131,018 rows/s** (`382 ms`, `CONSISTENT SNAPSHOT` + keyset paging, **0 canaries**)       |
 | **1,000-table cyclic schema planning + PII scan**    | **8.95 ms** (70 cyclic SCCs, iterative Tarjan + MinHeap Kahn + DSU)                        |
 | **Cross-run determinism (50,000 rows × 2 runs)**     | **IDENTICAL SHA-256** (`4f0cbebf0235aa4dc0528aab6144c31fb380f9765efd1405dd5c7c370a6dfc1d`) |
 
 ---
 
-## Quickstart (4 Commands)
+## Quickstart (5 Commands)
 
 Requires **Node.js >= 22.5.0** (contributors running local repo demos can run `pnpm install && pnpm check`).
 
 ```bash
-# 1. Inspect SQLite or PostgreSQL (read-only; env vars keep secrets out of shell history)
-export GRAFTDB_SOURCE_URL="postgres://user:pass@localhost:5432/app"
+# 0. Generate a starter secret-free graftdb.yaml from SQLite, PostgreSQL, or MySQL
+export GRAFTDB_SOURCE_URL="mysql://user:pass@localhost:3306/app"
+npx @ghost-alpha/graftdb init --db-env GRAFTDB_SOURCE_URL --sample --out ./graftdb.yaml
+
+# 1. Inspect SQLite, PostgreSQL, or MySQL (read-only; env vars keep secrets out of shell history)
 npx @ghost-alpha/graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
 
-# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres)
+# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres | mysql)
 export GRAFTDB_SECRET="replace-with-local-dev-secret"
 npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --include-ddl
 
@@ -129,8 +138,8 @@ npx @ghost-alpha/graftdb studio --db ./app.sqlite --config ./graftdb.yaml
 flowchart LR
   C["@ghost-alpha/graftdb-contracts<br/>(Zod, Schema IR, Filter AST)"]
   CORE["@ghost-alpha/graftdb-core<br/>(Pure Engine: Tarjan, Kahn, DSU,<br/>Two-Stage Subsetter, HMAC PII)"]
-  ADAPT["@ghost-alpha/graftdb-adapters<br/>(SQLite, PostgreSQL, Sinks,<br/>Verifiers, YAML Config, Spill)"]
-  CLI["apps/cli (@ghost-alpha/graftdb)<br/>(inspect | pull | verify | studio)"]
+  ADAPT["@ghost-alpha/graftdb-adapters<br/>(SQLite, PostgreSQL, MySQL 8+, Sinks,<br/>Verifiers, YAML Config, Spill)"]
+  CLI["apps/cli (@ghost-alpha/graftdb)<br/>(init | inspect | pull | verify | studio)"]
   UI["apps/studio (@ghost-alpha/graftdb-studio)<br/>(React 19, Tailwind v4, shadcn v4,<br/>@xyflow/react SPA)"]
 
   C --> CORE

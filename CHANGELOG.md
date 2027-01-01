@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2027-01-01
+
+### Added
+
+- **MySQL 8+ / MariaDB Dialect Adapter (`@ghost-alpha/graftdb-adapters`):**
+  - Read-only `information_schema` introspector (`MysqlSchemaIntrospector`) with `SET SESSION TRANSACTION READ ONLY`, generated-column detection, prefix/expression unique index skipping, and secure `mysql2` defaults.
+  - Pinned MVCC snapshot session (`MysqlSourceAdapter`, `REPEATABLE READ WITH CONSISTENT SNAPSHOT`) with O(N) keyset pagination for single-PK scans and MySQL 8+ `ROW_NUMBER()` bounded child expansion.
+  - Deterministic `formatMysqlLiteral` & `SqlDumpSink` (`mysql`), `DirectMysqlSink` (parameterized multi-row Phase 1/2), and `MysqlDbVerifier` (FK anti-joins, unique checks, literal `LOCATE()` canary scan). Single-DB exports omit database qualifiers so dumps replay cleanly into any target DB.
+  - Full CLI (`inspect`, `pull`, `verify`, `studio`, `init`) and Studio server wiring for `mysql://` / `mysql2://` URLs and `--format mysql` / `--kind mysql`.
+  - Unit tests (`mysql-filter-compiler.test.ts`), live Docker `mysql:8.4` integration suite (`mysql-integration.test.ts`), and 50,000-row MySQL 8.4 benchmark (`382 ms`, `131,018 rows/s`, `0` canaries).
+- **`graftdb init` Config Generator (`@ghost-alpha/graftdb`):** Introspects SQLite, PostgreSQL, or MySQL strictly read-only, skips tables without PKs with explicit warnings, detects PII categories into `pii` rules, and atomically writes secret-free `graftdb.yaml` (`0o600`, `--force` overwrite guard).
+- **Reusable Composite GitHub Action (`action.yml`):** Zero-injection CI action passing all inputs strictly through `env:` into `execFileSync("npx", ...)`, exporting `digest`, `passed`, and `out-path` outputs.
+- **ADR-0002:** Documented MySQL 8+ snapshot/escaping semantics, `graftdb init` invariants, and injection-safe `action.yml` design.
+
 ## [0.1.3] - 2027-01-01
 
 ### Added
