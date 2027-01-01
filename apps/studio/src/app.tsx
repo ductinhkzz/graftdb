@@ -1,23 +1,33 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, LockKeyhole, ShieldAlert } from 'lucide-react';
 import type {
+  DialectKind,
   GraftConfig,
   StudioPreviewResponse,
   StudioSchemaResponse,
   TableId,
   TableMeta,
 } from '@ghost-alpha/graftdb-contracts';
+import { DemoBanner } from '@/components/demo-banner';
 import { HeaderBar } from '@/components/header-bar';
 import { InspectorPanel } from '@/components/inspector-panel';
 import { PullRunnerDialog } from '@/components/pull-runner-dialog';
 import { SchemaCanvas } from '@/components/schema-canvas';
 import { YamlConfigDialog } from '@/components/yaml-config-dialog';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { bootstrapSessionToken, fetchPreview, fetchSchema } from '@/lib/api';
+import {
+  IS_DEMO_MODE,
+  bootstrapSessionToken,
+  fetchPreview,
+  fetchSchema,
+  getDemoDialect,
+  setDemoDialect,
+} from '@/lib/api';
 import { buildGraphLayout } from '@/lib/graph-layout';
 
 export function App() {
   const [tokenReady] = useState(() => bootstrapSessionToken() !== null);
+  const [demoDialect, setDemoDialectState] = useState<DialectKind>(() => getDemoDialect());
   const [isDark, setIsDark] = useState(true);
   const [data, setData] = useState<StudioSchemaResponse | null>(null);
   const [config, setConfig] = useState<GraftConfig | null>(null);
@@ -48,12 +58,39 @@ export function App() {
       const response = await fetchSchema(refresh);
       setData(response);
       setConfig(response.config);
+      let nextSelected: TableMeta | undefined;
       setSelectedTableId((current) => {
-        if (current !== null && response.schema.tables.some((t) => t.id === current)) {
-          return current;
+        if (current !== null) {
+          const existing = response.schema.tables.find((t) => t.id === current);
+          if (existing !== undefined) {
+            nextSelected = existing;
+            return existing.id;
+          }
         }
-        return response.schema.tables[0]?.id ?? null;
+        if (IS_DEMO_MODE) {
+          const usersTable = response.schema.tables.find((t) => t.name === 'users');
+          if (usersTable !== undefined) {
+            nextSelected = usersTable;
+            return usersTable.id;
+          }
+        }
+        nextSelected = response.schema.tables[0];
+        return nextSelected?.id ?? null;
       });
+      if (IS_DEMO_MODE && nextSelected !== undefined) {
+        try {
+          const previewRes = await fetchPreview({
+            table: nextSelected.id,
+            limit: 10,
+            piiRules: response.config.pii ?? [],
+            autoAnonymize: true,
+          });
+          setPreview(previewRes);
+          setPreviewError(null);
+        } catch (previewErr) {
+          setPreviewError(previewErr instanceof Error ? previewErr.message : String(previewErr));
+        }
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -111,6 +148,19 @@ export function App() {
       }
     },
     [config],
+  );
+
+  const handleChangeDemoDialect = useCallback(
+    (next: DialectKind): void => {
+      if (next === demoDialect) return;
+      setDemoDialect(next);
+      setDemoDialectState(next);
+      setSelectedTableId(null);
+      setPreview(null);
+      setPreviewError(null);
+      void loadSchema(true);
+    },
+    [demoDialect, loadSchema],
   );
 
   if (!tokenReady) {
@@ -171,6 +221,10 @@ export function App() {
           onOpenYaml={() => setYamlOpen(true)}
           onOpenPull={() => setPullOpen(true)}
         />
+
+        {IS_DEMO_MODE && (
+          <DemoBanner dialect={demoDialect} onChangeDialect={handleChangeDemoDialect} />
+        )}
 
         <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <SchemaCanvas

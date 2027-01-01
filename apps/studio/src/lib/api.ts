@@ -1,4 +1,5 @@
 import type {
+  DialectKind,
   GraftConfig,
   StudioJobEvent,
   StudioPreviewRequest,
@@ -8,13 +9,27 @@ import type {
   StudioStartPullRequest,
 } from '@ghost-alpha/graftdb-contracts';
 
+export const IS_DEMO_MODE = import.meta.env.MODE === 'demo';
+
 let inMemoryToken: string | null = null;
+let demoDialect: DialectKind = 'postgres';
+
+export function getDemoDialect(): DialectKind {
+  return demoDialect;
+}
+
+export function setDemoDialect(next: DialectKind): void {
+  demoDialect = next;
+}
 
 /**
  * Extracts the 256-bit Studio session token from `#token=<hex>` once into memory,
  * then strips the URL fragment immediately so it never lingers in browser history.
  */
 export function bootstrapSessionToken(): string | null {
+  if (IS_DEMO_MODE) {
+    return 'demo-session';
+  }
   if (inMemoryToken !== null) {
     return inMemoryToken;
   }
@@ -63,6 +78,10 @@ async function parseErrorResponse(res: Response): Promise<StudioApiError> {
 }
 
 export async function fetchSchema(refresh = false): Promise<StudioSchemaResponse> {
+  if (IS_DEMO_MODE) {
+    const { demoFetchSchema } = await import('./demo-client');
+    return demoFetchSchema(demoDialect);
+  }
   const url = refresh ? '/api/schema?refresh=1' : '/api/schema';
   const res = await fetch(url, { headers: authHeaders() });
   if (!res.ok) {
@@ -72,6 +91,10 @@ export async function fetchSchema(refresh = false): Promise<StudioSchemaResponse
 }
 
 export async function fetchPreview(req: StudioPreviewRequest): Promise<StudioPreviewResponse> {
+  if (IS_DEMO_MODE) {
+    const { demoFetchPreview } = await import('./demo-client');
+    return demoFetchPreview(req, demoDialect);
+  }
   const res = await fetch('/api/preview', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -84,6 +107,13 @@ export async function fetchPreview(req: StudioPreviewRequest): Promise<StudioPre
 }
 
 export async function saveConfig(config: GraftConfig): Promise<StudioSaveConfigResponse> {
+  if (IS_DEMO_MODE) {
+    throw new StudioApiError(
+      403,
+      'DEMO_READ_ONLY',
+      'Saving to disk is disabled in the browser demo. Use Copy YAML instead.',
+    );
+  }
   const res = await fetch('/api/config', {
     method: 'PUT',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -96,6 +126,11 @@ export async function saveConfig(config: GraftConfig): Promise<StudioSaveConfigR
 }
 
 export async function cancelPull(jobId: string): Promise<void> {
+  if (IS_DEMO_MODE) {
+    const { demoCancelPull } = await import('./demo-client');
+    demoCancelPull(jobId);
+    return;
+  }
   const res = await fetch(`/api/pull/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
     headers: authHeaders(),
@@ -114,6 +149,11 @@ export async function streamPull(
   onEvent: (event: StudioJobEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
+  if (IS_DEMO_MODE) {
+    const { demoStreamPull } = await import('./demo-client');
+    await demoStreamPull(req, demoDialect, onEvent, signal);
+    return;
+  }
   const res = await fetch('/api/pull', {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),

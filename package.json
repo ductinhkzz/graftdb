@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -b && pnpm --filter @ghost-alpha/graftdb-studio build",
+    "build:demo": "pnpm --filter @ghost-alpha/graftdb-contracts build && pnpm --filter @ghost-alpha/graftdb-studio build:demo",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "oxlint --deny-warnings packages apps",
     "format": "oxfmt --write .",

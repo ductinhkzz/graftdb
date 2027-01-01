@@ -5,6 +5,7 @@
 GraftDB pulls **small, referentially intact, deterministically anonymized database subsets** from **SQLite, PostgreSQL, or MySQL 8+** directly on your machine — breaking circular foreign keys automatically, preserving cross-table joins, generating streaming **Prisma / Drizzle** seeds, and verifying **zero PII leaks** in CI.
 
 [![CI](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml/badge.svg)](https://github.com/ductinhkzz/graftdb/actions/workflows/ci.yml)
+[![Live Studio Demo](https://img.shields.io/badge/Live%20Demo-GraftDB%20Studio-10b981?logo=githubpages&logoColor=white)](https://ductinhkzz.github.io/graftdb/)
 [![npm version](https://img.shields.io/npm/v/%40ghost-alpha%2Fgraftdb.svg?color=cb3837&logo=npm)](https://www.npmjs.com/package/@ghost-alpha/graftdb)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Node.js >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
@@ -12,6 +13,8 @@ GraftDB pulls **small, referentially intact, deterministically anonymized databa
 [![Knip: Zero Dead Code](https://img.shields.io/badge/knip-zero%20dead%20code-f59e0b.svg)](./knip.json)
 
 ![GraftDB Studio — interactive FK DAG, cyclic edge resolution, and live side-by-side PII preview](./docs/assets/studio-preview.png)
+
+**[Try the Interactive GraftDB Studio Demo in your browser →](https://ductinhkzz.github.io/graftdb/)** _(no install, zero backend — explore cyclic FK resolution, live PII preview & deterministic pulls across PostgreSQL, MySQL 8+ & SQLite)_
 
 ---
 
