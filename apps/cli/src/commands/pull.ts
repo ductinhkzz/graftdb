@@ -140,6 +140,7 @@ export async function runPullCommand(
         'include-ddl': { type: 'boolean'; default: false };
         'no-auto-pii': { type: 'boolean'; default: false };
         'allow-remote-target': { type: 'boolean'; default: false };
+        progress: { type: 'boolean'; default: false };
         json: { type: 'boolean'; default: false };
       };
       strict: true;
@@ -170,6 +171,7 @@ export async function runPullCommand(
         'include-ddl': { type: 'boolean', default: false },
         'no-auto-pii': { type: 'boolean', default: false },
         'allow-remote-target': { type: 'boolean', default: false },
+        progress: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
       },
       strict: true,
@@ -536,6 +538,42 @@ export async function runPullCommand(
         sink,
         hmacSha256: nodeHmacSha256,
         spillStore,
+        ...(parsed.values.progress && !parsed.values.json
+          ? {
+              onProgress: (event) => {
+                switch (event.stage) {
+                  case 'introspect':
+                    io.stderr(`[introspect] ${event.tableCount} tables discovered\n`);
+                    break;
+                  case 'plan':
+                    io.stderr(
+                      `[plan] ${event.tableCount} tables, ${event.deferredEdgeCount} deferred edge(s), ${event.anonymizedColumnCount} anonymized column(s)\n`,
+                    );
+                    break;
+                  case 'closure':
+                    io.stderr(
+                      `[closure] ${event.table}: +${event.discoveredKeys} keys (total ${event.totalDiscovered})\n`,
+                    );
+                    break;
+                  case 'export':
+                    io.stderr(
+                      `[export] ${event.table}: ${event.rowsExported}/${event.tableTotal} rows\n`,
+                    );
+                    break;
+                  case 'deferred-updates':
+                    io.stderr(
+                      `[deferred-updates] applied ${event.updatesApplied} cycle update(s)\n`,
+                    );
+                    break;
+                  case 'complete':
+                    io.stderr(
+                      `[complete] ${event.totalRows} rows, ${event.deferredUpdateCount} deferred update(s) in ${event.durationMs}ms\n`,
+                    );
+                    break;
+                }
+              },
+            }
+          : {}),
       },
       {
         config,

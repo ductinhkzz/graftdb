@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { runDemoCommand } from './commands/demo.js';
+import { runDiffCommand } from './commands/diff.js';
 import { runInitCommand } from './commands/init.js';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runMcpCommand } from './commands/mcp.js';
@@ -32,6 +33,7 @@ Usage:
   graftdb demo    [--studio] [--no-open] [--port <port>] [--json]
   graftdb init    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
+  graftdb diff    --config <graftdb.yaml> (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb verify  --kind <sqlite|postgres|mysql|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
   graftdb studio  [--db <path|url> | --db-env <ENV_VAR> | --demo] [options]
@@ -73,6 +75,20 @@ Inspect Options:
   --no-env-file                        Disable automatic .env / .env.local loading
   --json                               Emit machine-readable JSON report
 
+Diff Options (CI PII Drift Gate):
+  --config <graftdb.yaml>              Declarative config file (auto-loads ./graftdb.yaml if present)
+  --db <path|url>                      SQLite path, PostgreSQL URL, or MySQL URL (read-only)
+  --db-env <ENV_VAR>                   Read DB URL/path from env var
+  --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
+  --min-confidence <high|medium|low>   Minimum confidence to flag uncovered PII (default: medium)
+  --allow-stale                        Ignore stale pii/target entries referencing dropped tables/columns
+  --sample                             Boost PII detection with bounded read-only samples
+  --sample-limit <1..50>               Max sampled rows per table (default: 20)
+  --env-file <path>                    Load environment variables from a specific .env file
+  --no-env-file                        Disable automatic .env / .env.local loading
+  --json                               Emit machine-readable JSON report
+
 Pull Options:
   --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
   --db-env <ENV_VAR>                   Read source DB URL/path from env var
@@ -94,6 +110,7 @@ Pull Options:
   --include-ddl                        Include CREATE TABLE/INDEX DDL in SQLite SQL dump
   --no-auto-pii                        Only apply explicit PII rules from config
   --allow-remote-target                Allow writing to non-local PostgreSQL/MySQL target host
+  --progress                           Stream progress stages to stderr
   --json                               Emit machine-readable JSON summary
 
 Verify Options:
@@ -160,6 +177,9 @@ export async function runCli(
   }
   if (command === 'inspect') {
     return runInspectCommand(rest, signal, io, env);
+  }
+  if (command === 'diff') {
+    return runDiffCommand(rest, signal, io, env);
   }
   if (command === 'pull') {
     return runPullCommand(rest, signal, io, env);

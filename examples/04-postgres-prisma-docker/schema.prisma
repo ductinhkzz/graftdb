@@ -1,0 +1,60 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  schemas  = ["public", "auth"]
+}
+
+model AuthUser {
+  id                String    @id @db.Uuid
+  email             String    @unique
+  emailVerifiedAt   DateTime? @map("email_verified_at")
+  encryptedPassword String    @map("encrypted_password")
+  rawUserMetaData   Json      @map("raw_user_meta_data")
+  createdAt         DateTime  @map("created_at")
+
+  @@map("users")
+  @@schema("auth")
+}
+
+model Organization {
+  id               Int      @id @default(autoincrement())
+  name             String
+  tags             String[]
+  primaryContactId String?  @map("primary_contact_id") @db.Uuid
+
+  @@map("organizations")
+  @@schema("public")
+}
+
+model Profile {
+  id             String  @id @db.Uuid
+  orgId          Int     @map("org_id")
+  fullName       String  @map("full_name")
+  phone          String?
+  billingAddress String? @map("billing_address")
+
+  @@map("profiles")
+  @@schema("public")
+}
+
+model Invoice {
+  id        Int      @id @default(autoincrement())
+  orgId     Int      @map("org_id")
+  amountUsd Decimal  @map("amount_usd") @db.Decimal(12, 2)
+  status    String
+  createdAt DateTime @map("created_at")
+
+  @@map("invoices")
+  @@schema("public")
+}
+
+model AuditEvent {
+  id        BigInt
+  orgId     Int      @map("org_id")
+  eventType String   @map("event_type")
+  createdAt DateTime @map("created_at")
+
+  @@id([id, createdAt])
+  @@map("audit_events")
+  @@schema("public")
+}

@@ -161,9 +161,12 @@ npx @ghost-alpha/graftdb init --db-env GRAFTDB_SOURCE_URL --sample --out ./graft
 # 1. Inspect SQLite, PostgreSQL, or MySQL (read-only; env vars keep secrets out of shell history)
 npx @ghost-alpha/graftdb inspect --db-env GRAFTDB_SOURCE_URL --sample
 
-# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres | mysql) with safe --where filter & --truncate
+# 1b. Gate PRs in CI when migrations add uncovered PII columns or leave stale rules
+npx @ghost-alpha/graftdb diff --config ./graftdb.yaml --db-env GRAFTDB_SOURCE_URL
+
+# 2. Pull a subset (sql | jsonl | ts-seed | sqlite | postgres | mysql) with --where, --truncate & --progress
 export GRAFTDB_SECRET="replace-with-local-dev-secret"
-npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --where "status = 'failed'" --include-ddl
+npx @ghost-alpha/graftdb pull --db ./app.sqlite --out ./seed.sql --format sql --target orders:50 --where "status = 'failed'" --include-ddl --progress
 
 # 3. Verify RI, unique constraints, PII canaries & SHA-256 determinism
 npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary-file ./canaries.txt
@@ -171,6 +174,12 @@ npx @ghost-alpha/graftdb verify --kind sql --target ./seed.sql --canary-file ./c
 # 4. Open local-first Visual Studio (127.0.0.1 only; auto-detects ./graftdb.yaml, .env, or demo DB)
 npx @ghost-alpha/graftdb studio
 ```
+
+### Guides, Docker & Production Examples
+
+- **Docker / In-VPC Runner (`ghcr.io/ductinhkzz/graftdb`):** [In-VPC / Bastion Anonymizer Pattern](./docs/in-vpc-anonymizer.md)
+- **Migration Guides:** [Migrating from Snaplet](./docs/migrate-from-snaplet.md) · [Migrating from Neosync](./docs/migrate-from-neosync.md)
+- **Production PostgreSQL 17 + Prisma Example:** [examples/04-postgres-prisma-docker](./examples/04-postgres-prisma-docker/README.md) (multi-schema `auth`+`public`, `JSONB`, `text[]`, `NUMERIC`, `GENERATED ALWAYS AS IDENTITY`, partitioned table, cyclic FK)
 
 ---
 

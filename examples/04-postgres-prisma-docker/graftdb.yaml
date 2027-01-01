@@ -1,0 +1,48 @@
+version: 1
+dialect: postgres
+schemas:
+  - public
+  - auth
+sourceEnv: GRAFTDB_SOURCE_URL
+secretEnv: GRAFTDB_SECRET
+
+virtualForeignKeys:
+  - fromTable: public.profiles
+    fromColumns: [id]
+    toTable: auth.users
+    toColumns: [id]
+
+targets:
+  - mode: sample
+    table: public.invoices
+    limit: 50
+    where: "status = 'failed'"
+
+pii:
+  - table: auth.users
+    column: email
+    transformer: email
+  - table: auth.users
+    column: encrypted_password
+    transformer: constant
+    value: '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'
+  - table: auth.users
+    column: raw_user_meta_data
+    transformer: json_mask
+    jsonPaths:
+      - path: '$.full_name'
+        transformer: full_name
+      - path: '$..backup_email'
+        transformer: email
+  - table: public.profiles
+    column: full_name
+    transformer: full_name
+  - table: public.profiles
+    column: phone
+    transformer: phone
+  - table: public.profiles
+    column: billing_address
+    transformer: street_address
+  - table: public.invoices
+    column: amount_usd
+    transformer: number_jitter

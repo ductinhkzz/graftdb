@@ -61,6 +61,13 @@ export type {
 export type { VerifyCheckResult, VerifyReport, VerifyTargetKind } from './verify.js';
 
 export type {
+  PiiDriftFinding,
+  SchemaDiffReport,
+  StalePiiRuleFinding,
+  StaleTargetFinding,
+} from './diff.js';
+
+export type {
   DeferredEdgePlan,
   FkEquivalenceClass,
   InspectReport,

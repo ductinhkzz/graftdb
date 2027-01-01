@@ -234,4 +234,31 @@ describe('graftdb pull CLI', () => {
     );
     expect(secondCode).toBe(0);
   });
+
+  it('streams progress stages to stderr when --progress is passed', async () => {
+    const { dir, dbPath } = makeFixture();
+    const outPath = join(dir, 'progress-out.sql');
+    const ioCapture = captureIo();
+    const code = await runCli(
+      [
+        'pull',
+        '--db',
+        dbPath,
+        '--out',
+        outPath,
+        '--format',
+        'sql',
+        '--target',
+        'users:2',
+        '--progress',
+      ],
+      new AbortController().signal,
+      ioCapture.io,
+      { GRAFTDB_SECRET: 'progress-secret-key' },
+    );
+    expect(code).toBe(0);
+    expect(ioCapture.getStderr()).toContain('[introspect]');
+    expect(ioCapture.getStderr()).toContain('[plan]');
+    expect(ioCapture.getStderr()).toContain('[complete]');
+  });
 });

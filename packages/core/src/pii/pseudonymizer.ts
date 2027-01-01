@@ -483,7 +483,7 @@ function createTransformerRegistry(
   return registry;
 }
 
-const CATEGORY_TO_TRANSFORMER: Record<PiiCategory, PiiTransformerId> = {
+export const CATEGORY_TO_TRANSFORMER: Record<PiiCategory, PiiTransformerId> = {
   email: 'email',
   phone: 'phone',
   full_name: 'full_name',
