@@ -66,6 +66,7 @@ const PII_TRANSFORMERS: readonly PiiTransformerId[] = [
   'date_shift',
   'number_jitter',
   'redact',
+  'constant',
   'nullify',
   'preserve',
 ];

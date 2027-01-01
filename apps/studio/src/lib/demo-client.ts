@@ -905,6 +905,8 @@ function applyTransformer(
     }
     case 'redact':
       return `[REDACTED:${hash.slice(0, 6)}]`;
+    case 'constant':
+      return '[CONSTANT]';
   }
 }
 

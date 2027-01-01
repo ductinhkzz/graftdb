@@ -23,7 +23,8 @@ export type CellValue =
   | bigint
   | string
   | Uint8Array
-  | { readonly json: unknown };
+  | { readonly json: unknown }
+  | { readonly pgArray: readonly unknown[] };
 
 export type RowRecord = Readonly<Record<string, CellValue>>;
 
@@ -44,6 +45,7 @@ export interface ColumnMeta {
   readonly primaryKeyOrdinal: number;
   readonly isUnique: boolean;
   readonly isGenerated: boolean;
+  readonly isGeneratedAlwaysIdentity?: boolean;
   readonly maxLength: number | null;
   readonly defaultExpr: string | null;
 }

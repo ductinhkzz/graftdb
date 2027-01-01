@@ -45,7 +45,7 @@ virtualForeignKeys:
 
 # Optional edge overrides (set nullable FKs to NULL to prune noisy subgraphs)
 edges:
-  - edgeId: public.audit_logs.actor_id->public.users.id
+  - edgeId: virtual:public.audit_logs(actor_id)->public.users:0
     action: include
     childLimit: 10
 

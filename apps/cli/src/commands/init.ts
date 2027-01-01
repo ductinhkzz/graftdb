@@ -18,6 +18,7 @@ import {
   saveGraftConfigFile,
 } from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
+import { loadEnvWithDotenv } from '../env-loader.js';
 
 const PII_CATEGORY_TRANSFORMER: Readonly<Record<PiiCategory, PiiRule['transformer']>> = {
   email: 'email',
@@ -86,6 +87,8 @@ export async function runInitCommand(
         'target-limit': { type: 'string'; default: '100' };
         sample: { type: 'boolean'; default: false };
         'sample-limit': { type: 'string' };
+        'env-file': { type: 'string' };
+        'no-env-file': { type: 'boolean'; default: false };
         force: { type: 'boolean'; default: false };
         json: { type: 'boolean'; default: false };
       };
@@ -108,6 +111,8 @@ export async function runInitCommand(
         'target-limit': { type: 'string', default: '100' },
         sample: { type: 'boolean', default: false },
         'sample-limit': { type: 'string' },
+        'env-file': { type: 'string' },
+        'no-env-file': { type: 'boolean', default: false },
         force: { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
       },
@@ -118,9 +123,14 @@ export async function runInitCommand(
     return 2;
   }
 
+  const effectiveEnv = loadEnvWithDotenv(env, {
+    ...(parsed.values['env-file'] !== undefined ? { envFile: parsed.values['env-file'] } : {}),
+    noEnvFile: parsed.values['no-env-file'],
+  });
+
   let dbTarget = parsed.values.db;
   if (parsed.values['db-env'] !== undefined) {
-    const envVal = env[parsed.values['db-env']];
+    const envVal = effectiveEnv[parsed.values['db-env']];
     if (envVal === undefined || envVal.trim().length === 0) {
       io.stderr(`Error: environment variable "${parsed.values['db-env']}" is missing or empty.\n`);
       return 2;

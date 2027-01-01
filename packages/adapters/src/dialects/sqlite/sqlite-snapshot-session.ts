@@ -1,4 +1,4 @@
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   asColumnName,
   err,
@@ -21,6 +21,7 @@ import {
   type ReadSnapshotSession,
   type SourceDialectAdapter,
 } from '@ghost-alpha/graftdb-core';
+import { loadNodeSqlite } from './load-sqlite.js';
 import { compileSqliteFilter } from './sqlite-filter-compiler.js';
 import {
   SQLITE_CAPABILITIES,
@@ -42,6 +43,7 @@ function toSqliteParam(value: CellValue): SQLInputValue {
     return value;
   }
   if (value instanceof Uint8Array) return value;
+  if ('pgArray' in value) return JSON.stringify(value.pgArray);
   return JSON.stringify(value.json);
 }
 
@@ -398,7 +400,8 @@ export class SqliteSourceAdapter implements SourceDialectAdapter {
 
     let db: DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+      db = new DatabaseSyncCtor(this.dbPath, { readOnly: true });
       db.exec('BEGIN');
       return ok(
         new SqliteReadSnapshotSession(db, this.cachedColumnsByTable, this.cachedPrimaryKeyByTable),
@@ -413,10 +416,11 @@ export class SqliteSourceAdapter implements SourceDialectAdapter {
   }
 
   /** Reads CREATE TABLE / CREATE INDEX DDL statements for standalone exports. */
-  readSourceDdl(): Result<readonly string[], GraftError> {
+  async readSourceDdl(): Promise<Result<readonly string[], GraftError>> {
     let db: DatabaseSync | null = null;
     try {
-      db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+      db = new DatabaseSyncCtor(this.dbPath, { readOnly: true });
       const rows = db
         .prepare(
           `SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY CASE type WHEN 'table' THEN 0 ELSE 1 END, name`,

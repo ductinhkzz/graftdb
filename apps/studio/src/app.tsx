@@ -18,6 +18,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   IS_DEMO_MODE,
   bootstrapSessionToken,
+  establishCookieSession,
   fetchPreview,
   fetchSchema,
   getDemoDialect,
@@ -26,13 +27,14 @@ import {
 import { buildGraphLayout } from '@/lib/graph-layout';
 
 export function App() {
-  const [tokenReady] = useState(() => bootstrapSessionToken() !== null);
+  const [hasFragmentToken] = useState(() => bootstrapSessionToken() !== null);
+  const [sessionMissing, setSessionMissing] = useState(false);
   const [demoDialect, setDemoDialectState] = useState<DialectKind>(() => getDemoDialect());
   const [isDark, setIsDark] = useState(true);
   const [data, setData] = useState<StudioSchemaResponse | null>(null);
   const [config, setConfig] = useState<GraftConfig | null>(null);
   const [selectedTableId, setSelectedTableId] = useState<TableId | null>(null);
-  const [loading, setLoading] = useState(tokenReady);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -92,7 +94,11 @@ export function App() {
         }
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
+      if (!IS_DEMO_MODE && err instanceof Error && 'status' in err && err.status === 401) {
+        setSessionMissing(true);
+      } else {
+        setLoadError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -100,9 +106,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!tokenReady) return;
-    void loadSchema(false);
-  }, [tokenReady, loadSchema]);
+    void (async () => {
+      if (hasFragmentToken && !IS_DEMO_MODE) {
+        await establishCookieSession();
+      }
+      await loadSchema(false);
+    })();
+  }, [hasFragmentToken, loadSchema]);
 
   const selectedTable: TableMeta | null = useMemo(() => {
     if (data === null || selectedTableId === null) return null;
@@ -163,7 +173,7 @@ export function App() {
     [demoDialect, loadSchema],
   );
 
-  if (!tokenReady) {
+  if (sessionMissing) {
     return (
       <div className="flex h-full items-center justify-center bg-background p-6">
         <div className="flex max-w-md flex-col items-center gap-3 rounded-lg border bg-card p-6 text-center shadow-sm">
@@ -171,8 +181,8 @@ export function App() {
           <h1 className="text-base font-semibold">Session Token Missing</h1>
           <p className="text-xs text-muted-foreground">
             Open the exact URL printed by <code className="font-mono">graftdb studio</code>{' '}
-            including the <code className="font-mono">#token=...</code> fragment. Tokens are held in
-            memory only and never persisted to browser storage.
+            including the <code className="font-mono">#token=...</code> fragment. The token is
+            exchanged into an HttpOnly SameSite=Strict session cookie for browser reloads.
           </p>
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
   SqliteSchemaIntrospector,
   parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
+import { loadEnvWithDotenv } from '../env-loader.js';
 import { formatInspectReport } from '../format-inspect.js';
 
 export interface IoStreams {
@@ -54,6 +55,8 @@ export async function runInspectCommand(
         json: { type: 'boolean'; default: false };
         'sample-limit': { type: 'string' };
         'on-unbreakable-cycle': { type: 'string'; default: 'error' };
+        'env-file': { type: 'string' };
+        'no-env-file': { type: 'boolean'; default: false };
       };
       strict: true;
     }>
@@ -71,6 +74,8 @@ export async function runInspectCommand(
         json: { type: 'boolean', default: false },
         'sample-limit': { type: 'string' },
         'on-unbreakable-cycle': { type: 'string', default: 'error' },
+        'env-file': { type: 'string' },
+        'no-env-file': { type: 'boolean', default: false },
       },
       strict: true,
     });
@@ -80,9 +85,14 @@ export async function runInspectCommand(
     return 2;
   }
 
+  const effectiveEnv = loadEnvWithDotenv(env, {
+    ...(parsed.values['env-file'] !== undefined ? { envFile: parsed.values['env-file'] } : {}),
+    noEnvFile: parsed.values['no-env-file'],
+  });
+
   let dbTarget = parsed.values.db;
   if (parsed.values['db-env'] !== undefined) {
-    const envVal = env[parsed.values['db-env']];
+    const envVal = effectiveEnv[parsed.values['db-env']];
     if (envVal === undefined || envVal.trim().length === 0) {
       io.stderr(`Error: environment variable "${parsed.values['db-env']}" is missing or empty.\n`);
       return 2;

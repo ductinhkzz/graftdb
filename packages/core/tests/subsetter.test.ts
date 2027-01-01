@@ -383,4 +383,92 @@ describe('executePull (pure core subsetter)', () => {
       expect(result.error.code).toBe('CONFIG_VALIDATION');
     }
   });
+
+  it('forwards includeSchemas, warns on unmatched edge overrides, and skips PK-less child tables on downward expansion', async () => {
+    const fx = createMemoryFixture();
+    let capturedSchemas: readonly string[] | undefined;
+    const origIntrospect = fx.source.introspector.introspect.bind(fx.source.introspector);
+    const wrappedSource = {
+      ...fx.source,
+      introspector: {
+        ...fx.source.introspector,
+        introspect: async (
+          opts: { readonly includeSchemas?: readonly string[] },
+          signal: { readonly aborted: boolean },
+        ) => {
+          capturedSchemas = opts.includeSchemas;
+          const base = await origIntrospect(opts, signal);
+          if (!base.ok) return base;
+          const auditId = makeTableId('main', 'audit_logs');
+          const usersId = makeTableId('main', 'users');
+          return ok({
+            ...base.value,
+            tables: [
+              ...base.value.tables,
+              {
+                id: auditId,
+                schema: 'main',
+                name: 'audit_logs',
+                columns: [
+                  {
+                    name: asColumnName('user_id'),
+                    rawType: 'integer',
+                    normalizedType: 'integer' as const,
+                    nullable: false,
+                    isPrimaryKey: false,
+                    primaryKeyOrdinal: 0,
+                    isUnique: false,
+                    isGenerated: false,
+                    maxLength: null,
+                    defaultExpr: null,
+                  },
+                ],
+                primaryKey: [],
+                uniqueConstraints: [],
+                foreignKeys: [
+                  {
+                    id: asEdgeId('fk_audit_user'),
+                    fromTable: auditId,
+                    toTable: usersId,
+                    fromColumns: [asColumnName('user_id')],
+                    toColumns: [asColumnName('id')],
+                    anyColumnNullable: false,
+                    allColumnsNullable: false,
+                    matchType: 'SIMPLE' as const,
+                    deferrable: false,
+                    isVirtual: false,
+                  },
+                ],
+              },
+            ],
+          });
+        },
+      },
+    };
+
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'sqlite',
+      schemas: ['billing'],
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      edges: [{ edgeId: 'nonexistent_edge', action: 'include' }],
+      targets: [{ mode: 'full', table: 'users' }],
+    });
+    expect(cfg.ok).toBe(true);
+    if (!cfg.ok) return;
+
+    const result = await executePull(
+      { source: wrappedSource, sink: fx.sink, hmacSha256: hmac },
+      { config: cfg.value, format: 'sql', secretBytes: Buffer.from('s', 'utf8') },
+      new AbortController().signal,
+    );
+
+    expect(result.ok).toBe(true);
+    expect(capturedSchemas).toEqual(['billing']);
+    if (result.ok) {
+      expect(result.value.warnings.some((w) => w.includes('nonexistent_edge'))).toBe(true);
+      expect(result.value.warnings.some((w) => w.includes('audit_logs'))).toBe(true);
+    }
+  });
 });

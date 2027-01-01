@@ -234,6 +234,19 @@ function sendError(res: ServerResponse, status: number, code: string, message: s
   sendJson(res, status, { error: { code, message } }, true, extraHeaders);
 }
 
+function readSessionCookie(cookieHeader: string | undefined): string | undefined {
+  if (cookieHeader === undefined || cookieHeader.length === 0) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === 'graftdb_session') {
+      return part.slice(eqIdx + 1).trim();
+    }
+  }
+  return undefined;
+}
+
 function constantTimeTokenMatch(provided: string | undefined, expected: string): boolean {
   if (provided === undefined || provided.length === 0) return false;
   const providedBuf = Buffer.from(provided, 'utf8');
@@ -327,6 +340,7 @@ function serializeCellForDisplay(value: CellValue): StudioDisplayCell {
   if (value instanceof Uint8Array) {
     return `0x${Buffer.from(value).subarray(0, 16).toString('hex')}${value.length > 16 ? '...' : ''}`;
   }
+  if ('pgArray' in value) return JSON.stringify(value.pgArray);
   return JSON.stringify(value.json);
 }
 
@@ -497,6 +511,11 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   async function handleGetSchema(reqUrl: URL, res: ServerResponse): Promise<void> {
     const refresh = reqUrl.searchParams.get('refresh') === '1';
     const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    });
     const stateRes = await ensureState(refresh, controller.signal);
     if (!stateRes.ok) {
       sendError(res, 500, stateRes.error.code, stateRes.error.message);
@@ -546,6 +565,11 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
     }
 
     const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        controller.abort();
+      }
+    });
     const stateRes = await ensureState(false, controller.signal);
     if (!stateRes.ok) {
       sendError(res, 500, stateRes.error.code, stateRes.error.message);
@@ -748,14 +772,23 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
       return;
     }
 
-    const secretEnvName = parsed.data.config.secretEnv;
-    const secretRaw = env[secretEnvName];
+    const allowedSecretEnvName = currentConfig?.secretEnv ?? options.secretEnvName;
+    if (parsed.data.config.secretEnv !== allowedSecretEnvName) {
+      sendError(
+        res,
+        400,
+        'SECRET_ENV_MISMATCH',
+        `Config secretEnv "${parsed.data.config.secretEnv}" must match server-configured "${allowedSecretEnvName}".`,
+      );
+      return;
+    }
+    const secretRaw = env[allowedSecretEnvName];
     if (secretRaw === undefined || secretRaw.trim().length === 0) {
       sendError(
         res,
         400,
         'MISSING_SECRET_ENV',
-        `Environment variable "${secretEnvName}" must be set before running an export.`,
+        `Environment variable "${allowedSecretEnvName}" must be set before running an export.`,
       );
       return;
     }
@@ -767,6 +800,16 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
         400,
         'OUTPUT_PATH_INVALID',
         'Output path must stay inside the configured output directory (symlinks escaping the directory are blocked).',
+      );
+      return;
+    }
+
+    if (existsSync(resolvedOutPath) && parsed.data.overwrite !== true) {
+      sendError(
+        res,
+        409,
+        'OUTPUT_EXISTS',
+        `Output path "${parsed.data.outputName}" already exists. Pass overwrite: true to replace it.`,
       );
       return;
     }
@@ -805,7 +848,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
         options.source instanceof SqliteSourceAdapter &&
         (parsed.data.includeDdl || parsed.data.format === 'direct-sqlite')
       ) {
-        const ddlRes = options.source.readSourceDdl();
+        const ddlRes = await options.source.readSourceDdl();
         if (!ddlRes.ok) {
           writeSseEvent(res, {
             type: 'error',
@@ -1032,8 +1075,22 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
 
       const rawToken = req.headers['x-graftdb-token'];
       const tokenHeader = typeof rawToken === 'string' ? rawToken : undefined;
-      if (!constantTimeTokenMatch(tokenHeader, sessionToken)) {
+      const cookieToken = readSessionCookie(req.headers.cookie);
+      const headerValid = constantTimeTokenMatch(tokenHeader, sessionToken);
+      const cookieValid = constantTimeTokenMatch(cookieToken, sessionToken);
+      if (!headerValid && !cookieValid) {
         sendError(res, 401, 'UNAUTHORIZED', 'Missing or invalid X-GraftDB-Token header.');
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/session') {
+        if (!headerValid) {
+          sendError(res, 401, 'UNAUTHORIZED', 'X-GraftDB-Token header required to create session.');
+          return;
+        }
+        sendJson(res, 200, { ok: true }, true, {
+          'Set-Cookie': `graftdb_session=${sessionToken}; HttpOnly; SameSite=Strict; Path=/`,
+        });
         return;
       }
 

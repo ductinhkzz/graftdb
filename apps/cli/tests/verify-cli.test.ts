@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -118,5 +118,28 @@ describe('graftdb verify CLI', () => {
     expect(code).toBe(1);
     const parsed: unknown = JSON.parse(io.getStdout());
     expect(parsed).toMatchObject({ passed: false, targetKind: 'sqlite' });
+  });
+
+  it('supports --canary-file and renders [SKIP] honestly for PostgreSQL SQL dumps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'graftdb-verify-p0-cli-'));
+    tempDirs.push(dir);
+    const pgDump = join(dir, 'pg.sql');
+    writeFileSync(
+      pgDump,
+      "-- GraftDB deterministic SQL export (PostgreSQL)\nINSERT INTO users VALUES ('safe@example.test');\n",
+      'utf8',
+    );
+    const canaryFile = join(dir, 'canaries.txt');
+    writeFileSync(canaryFile, 'safe@example.test\n', 'utf8');
+
+    const io = captureIo();
+    const code = await runCli(
+      ['verify', '--kind', 'sql', '--target', pgDump, '--canary-file', canaryFile],
+      new AbortController().signal,
+      io.io,
+    );
+    expect(code).toBe(1);
+    expect(io.getStdout()).toContain('[SKIP] referential-integrity');
+    expect(io.getStdout()).toContain('[FAIL] pii-canary');
   });
 });

@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +13,7 @@ import {
 import type { DeferredUpdateSpillStore } from '@ghost-alpha/graftdb-core';
 import { deserializeCellFromJson, serializeCellForJson } from '../serialization/cell-json.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
+import { openSafeWriteStream, type SafeWriteStream } from '../serialization/safe-write-stream.js';
 
 interface SerializedDeferredRecord {
   readonly table: string;
@@ -78,7 +78,7 @@ function decodeRecord(line: string): DeferredUpdateRecord | null {
 export class FileBackedDeferredUpdateStore implements DeferredUpdateSpillStore {
   private readonly buffer: DeferredUpdateRecord[] = [];
   private spillPath: string | null = null;
-  private spillStream: ReturnType<typeof createWriteStream> | null = null;
+  private spillStream: SafeWriteStream | null = null;
   private totalCount = 0;
 
   constructor(private readonly maxInMemory = 10_000) {}
@@ -94,9 +94,7 @@ export class FileBackedDeferredUpdateStore implements DeferredUpdateSpillStore {
   private async writeSpillLine(line: string): Promise<void> {
     const stream = this.spillStream;
     if (stream === null) return;
-    if (!stream.write(line)) {
-      await once(stream, 'drain');
-    }
+    await stream.write(line);
   }
 
   async append(record: DeferredUpdateRecord): Promise<void> {
@@ -108,7 +106,7 @@ export class FileBackedDeferredUpdateStore implements DeferredUpdateSpillStore {
 
     if (this.spillPath === null) {
       const path = join(tmpdir(), `graftdb-deferred-${randomBytes(8).toString('hex')}.ndjson`);
-      const stream = createWriteStream(path, { encoding: 'utf8', mode: 0o600 });
+      const stream = openSafeWriteStream(path, { encoding: 'utf8', mode: 0o600, flags: 'wx' });
       this.spillPath = path;
       this.spillStream = stream;
 
@@ -128,10 +126,7 @@ export class FileBackedDeferredUpdateStore implements DeferredUpdateSpillStore {
     const stream = this.spillStream;
     if (stream === null) return;
     this.spillStream = null;
-    await new Promise<void>((resolve, reject) => {
-      stream.once('error', reject);
-      stream.end(() => resolve());
-    });
+    await stream.close();
   }
 
   async *iterate(): AsyncIterable<DeferredUpdateRecord> {

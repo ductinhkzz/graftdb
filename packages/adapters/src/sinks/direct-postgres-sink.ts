@@ -24,7 +24,10 @@ function toPgParam(value: CellValue): unknown {
   if (value === null) return null;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === 'object') return JSON.stringify(value.json);
+  if (typeof value === 'object') {
+    if ('pgArray' in value) return value.pgArray;
+    return JSON.stringify(value.json);
+  }
   return value;
 }
 
@@ -33,6 +36,7 @@ export interface DirectPostgresSinkOptions {
   readonly targetUrl: string;
   readonly allowRemoteTarget?: boolean;
   readonly serialColumns?: readonly SerialColumnRef[];
+  readonly overridingSystemValueTables?: ReadonlySet<TableId>;
 }
 
 /**
@@ -74,6 +78,9 @@ export class DirectPostgresSink implements ExportSink {
       await client.query('BEGIN');
       this.inTransaction = true;
       this.hasDeferrableCycles = beginOptions?.hasDeferrableCycles ?? false;
+      if (beginOptions?.disableFkChecks) {
+        await client.query("SET LOCAL session_replication_role = 'replica'");
+      }
       if (this.hasDeferrableCycles) {
         await client.query('SET CONSTRAINTS ALL DEFERRED');
       }
@@ -121,8 +128,12 @@ export class DirectPostgresSink implements ExportSink {
             });
             return `(${placeholders.join(', ')})`;
           });
+          const overrideClause =
+            (this.options.overridingSystemValueTables?.has(table) ?? false)
+              ? ' OVERRIDING SYSTEM VALUE'
+              : '';
           await client.query(
-            `INSERT INTO ${quotedTable} (${quotedCols}) VALUES ${valuesGroups.join(', ')}`,
+            `INSERT INTO ${quotedTable} (${quotedCols})${overrideClause} VALUES ${valuesGroups.join(', ')}`,
             params,
           );
         }),

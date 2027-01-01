@@ -1,7 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createWriteStream, type WriteStream } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
-import { once } from 'node:events';
 import type {
   CellValue,
   ColumnName,
@@ -22,6 +20,7 @@ import { quotePgIdentifier, quotePgTable } from '../dialects/postgres/pg-quote.j
 import type { SerialColumnRef } from '../dialects/postgres/pg-snapshot-session.js';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
+import { openSafeWriteStream, type SafeWriteStream } from '../serialization/safe-write-stream.js';
 
 const SQLITE_SCHEMA = 'main';
 
@@ -56,7 +55,44 @@ export function formatSqliteLiteral(value: CellValue): string {
   if (value instanceof Uint8Array) {
     return `X'${bytesToHex(value)}'`;
   }
+  if ('pgArray' in value) {
+    return `'${JSON.stringify(value.pgArray).replaceAll("'", "''")}'`;
+  }
   return `'${JSON.stringify(value.json).replaceAll("'", "''")}'`;
+}
+
+function escapePgArrayElement(item: unknown): string {
+  if (item === null || item === undefined) return 'NULL';
+  if (Array.isArray(item)) {
+    return `{${item.map(escapePgArrayElement).join(',')}}`;
+  }
+  const text =
+    typeof item === 'string'
+      ? item
+      : typeof item === 'boolean'
+        ? item
+          ? 'true'
+          : 'false'
+        : typeof item === 'number' || typeof item === 'bigint'
+          ? String(item)
+          : JSON.stringify(item);
+  if (text.length === 0 || text.toUpperCase() === 'NULL' || /[{},"\s\\]/.test(text)) {
+    return `"${text.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`;
+  }
+  return text;
+}
+
+function formatPgArrayLiteral(items: readonly unknown[]): string {
+  const inner = `{${items.map(escapePgArrayElement).join(',')}}`;
+  if (inner.includes('\\') || inner.includes('\n') || inner.includes('\r')) {
+    const escaped = inner
+      .replaceAll('\\', '\\\\')
+      .replaceAll("'", "''")
+      .replaceAll('\n', '\\n')
+      .replaceAll('\r', '\\r');
+    return `E'${escaped}'`;
+  }
+  return `'${inner.replaceAll("'", "''")}'`;
 }
 
 /**
@@ -89,6 +125,9 @@ export function formatPgLiteral(value: CellValue): string {
   if (value instanceof Uint8Array) {
     return `decode('${Buffer.from(value).toString('hex')}', 'hex')`;
   }
+  if ('pgArray' in value) {
+    return formatPgArrayLiteral(value.pgArray);
+  }
   const jsonText = JSON.stringify(value.json) ?? 'null';
   return `'${jsonText.replaceAll("'", "''")}'::jsonb`;
 }
@@ -119,6 +158,10 @@ export function formatMysqlLiteral(value: CellValue): string {
   }
   if (value instanceof Uint8Array) {
     return `X'${bytesToHex(value)}'`;
+  }
+  if ('pgArray' in value) {
+    const jsonText = JSON.stringify(value.pgArray) ?? '[]';
+    return `CAST('${escapeMysqlString(jsonText)}' AS JSON)`;
   }
   const jsonText = JSON.stringify(value.json) ?? 'null';
   return `CAST('${escapeMysqlString(jsonText)}' AS JSON)`;
@@ -159,6 +202,7 @@ const SQL_FORMATTERS: Record<DialectKind, SqlDialectFormatter> = {
     preamble: (opts) => [
       '-- GraftDB deterministic SQL export (PostgreSQL)',
       'BEGIN;',
+      ...(opts?.disableFkChecks ? ["SET LOCAL session_replication_role = 'replica';"] : []),
       ...(opts?.hasDeferrableCycles ? ['SET CONSTRAINTS ALL DEFERRED;'] : []),
       '',
     ],
@@ -196,17 +240,12 @@ const SQL_FORMATTERS: Record<DialectKind, SqlDialectFormatter> = {
   },
 };
 
-async function writeChunk(stream: WriteStream, chunk: string): Promise<void> {
-  if (!stream.write(chunk)) {
-    await once(stream, 'drain');
-  }
-}
-
 export interface SqlDumpSinkOptions {
   readonly outputPath: string;
   readonly dialect?: DialectKind;
   readonly ddlStatements?: readonly string[];
   readonly serialColumns?: readonly SerialColumnRef[];
+  readonly overridingSystemValueTables?: ReadonlySet<TableId>;
 }
 
 /**
@@ -217,7 +256,7 @@ export interface SqlDumpSinkOptions {
 export class SqlDumpSink implements ExportSink {
   private readonly tempPath: string;
   private readonly formatter: SqlDialectFormatter;
-  private stream: WriteStream | null = null;
+  private stream: SafeWriteStream | null = null;
   private closed = false;
   private beginOptions: SinkBeginOptions | undefined = undefined;
   private qualifySchema = false;
@@ -235,7 +274,11 @@ export class SqlDumpSink implements ExportSink {
     if (signal.aborted) {
       throw new Error('SQL dump cancelled before begin');
     }
-    const stream = createWriteStream(this.tempPath, { encoding: 'utf8', mode: 0o600 });
+    const stream = openSafeWriteStream(this.tempPath, {
+      encoding: 'utf8',
+      mode: 0o600,
+      flags: 'wx',
+    });
     this.stream = stream;
     this.beginOptions = beginOptions;
     // Omit single-DB qualifier in MySQL dumps so they replay cleanly into any target database.
@@ -250,7 +293,7 @@ export class SqlDumpSink implements ExportSink {
       lines.push('');
     }
     try {
-      await writeChunk(stream, `${lines.join('\n')}\n`);
+      await stream.write(`${lines.join('\n')}\n`);
     } catch (error) {
       await this.abort(error);
       throw error;
@@ -271,14 +314,19 @@ export class SqlDumpSink implements ExportSink {
 
     const quotedTable = this.formatter.quoteTable(table, this.qualifySchema);
     const quotedCols = columns.map((c) => this.formatter.quoteColumn(c)).join(', ');
+    const overrideClause =
+      this.options.dialect === 'postgres' &&
+      (this.options.overridingSystemValueTables?.has(table) ?? false)
+        ? ' OVERRIDING SYSTEM VALUE'
+        : '';
     let buffer = '';
     for (const row of rows) {
       const valuesSql = columns
         .map((col) => this.formatter.formatLiteral(row[col] ?? null))
         .join(', ');
-      buffer += `INSERT INTO ${quotedTable} (${quotedCols}) VALUES (${valuesSql});\n`;
+      buffer += `INSERT INTO ${quotedTable} (${quotedCols})${overrideClause} VALUES (${valuesSql});\n`;
     }
-    await writeChunk(stream, buffer);
+    await stream.write(buffer);
   }
 
   async writeDeferredUpdates(
@@ -294,7 +342,7 @@ export class SqlDumpSink implements ExportSink {
         throw new Error('SQL dump cancelled during deferred updates');
       }
       if (!wroteHeader) {
-        await writeChunk(stream, '\n-- Phase 2 deferred FK updates (cycle resolution)\n');
+        await stream.write('\n-- Phase 2 deferred FK updates (cycle resolution)\n');
         wroteHeader = true;
       }
       const quotedTable = this.formatter.quoteTable(record.table, this.qualifySchema);
@@ -306,8 +354,7 @@ export class SqlDumpSink implements ExportSink {
         (col, idx) =>
           `${this.formatter.quoteColumn(col)} = ${this.formatter.formatLiteral(record.pkValues[idx] ?? null)}`,
       );
-      await writeChunk(
-        stream,
+      await stream.write(
         `UPDATE ${quotedTable} SET ${setClauses.join(', ')} WHERE ${whereClauses.join(' AND ')};\n`,
       );
     });
@@ -325,11 +372,8 @@ export class SqlDumpSink implements ExportSink {
       this.options.serialColumns ?? [],
       this.beginOptions,
     );
-    await writeChunk(stream, `\n${tail.join('\n')}\n`);
-    await new Promise<void>((resolve, reject) => {
-      stream.once('error', reject);
-      stream.end(() => resolve());
-    });
+    await stream.write(`\n${tail.join('\n')}\n`);
+    await stream.close();
     this.closed = true;
     await rename(this.tempPath, this.options.outputPath);
   }

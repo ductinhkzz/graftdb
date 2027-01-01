@@ -72,28 +72,47 @@ const EdgeOverrideSchema = z.object({
   childLimit: z.number().int().nonnegative().max(10_000).optional(),
 });
 
-export const PiiRuleSchema = z.object({
-  table: TableRefSchema,
-  column: ColumnRefSchema,
-  transformer: z.enum([
-    'email',
-    'first_name',
-    'last_name',
-    'full_name',
-    'phone',
-    'street_address',
-    'city',
-    'postal_code',
-    'ip_address',
-    'uuid',
-    'credit_card',
-    'date_shift',
-    'number_jitter',
-    'redact',
-    'nullify',
-    'preserve',
-  ]),
-});
+export const PiiRuleSchema = z
+  .object({
+    table: TableRefSchema,
+    column: ColumnRefSchema,
+    transformer: z.enum([
+      'email',
+      'first_name',
+      'last_name',
+      'full_name',
+      'phone',
+      'street_address',
+      'city',
+      'postal_code',
+      'ip_address',
+      'uuid',
+      'credit_card',
+      'date_shift',
+      'number_jitter',
+      'redact',
+      'constant',
+      'nullify',
+      'preserve',
+    ]),
+    value: z.string().max(512).optional(),
+  })
+  .superRefine((rule, ctx) => {
+    if (rule.transformer === 'constant' && rule.value === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: 'Transformer "constant" requires a "value" field',
+      });
+    }
+    if (rule.transformer !== 'constant' && rule.value !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['value'],
+        message: '"value" is only allowed when transformer is "constant"',
+      });
+    }
+  });
 
 const CapsConfigSchema = z.object({
   maxRowsPerTable: z.number().int().positive().max(5_000_000).default(50_000),
@@ -105,6 +124,7 @@ const CapsConfigSchema = z.object({
 export const GraftConfigSchema = z.object({
   version: z.literal(1),
   dialect: z.enum(['sqlite', 'postgres', 'mysql']),
+  schemas: z.array(z.string().min(1).max(128)).min(1).max(64).optional(),
   sourceEnv: EnvVarNameSchema,
   targetEnv: EnvVarNameSchema.optional(),
   secretEnv: EnvVarNameSchema,

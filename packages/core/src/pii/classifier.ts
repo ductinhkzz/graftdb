@@ -71,10 +71,39 @@ const PERSON_NAME_TABLES = new Set([
   'leads',
   'account',
   'accounts',
+  'author',
+  'authors',
+  'client',
+  'clients',
+  'admin',
+  'admins',
+  'owner',
+  'owners',
+  'guest',
+  'guests',
+  'subscriber',
+  'subscribers',
+  'recipient',
+  'recipients',
 ]);
 
 const BOOLEAN_PREFIX_TOKENS = new Set(['is', 'has', 'can', 'should', 'allow', 'enable']);
 const BOOLEAN_SUFFIX_TOKENS = new Set(['verified', 'confirmed', 'enabled', 'active', 'flag']);
+const NON_PII_SUFFIX_TOKENS = new Set([
+  'at',
+  'count',
+  'cnt',
+  'status',
+  'state',
+  'version',
+  'type',
+  'kind',
+  'format',
+  'length',
+  'len',
+  'provider',
+  'domain',
+]);
 
 interface HeuristicRule {
   readonly category: PiiCategory;
@@ -191,18 +220,18 @@ const HEURISTIC_RULES: readonly HeuristicRule[] = [
     reason: 'Column identifier matches person full name in person-scoped table',
     allowOnSurrogateKey: false,
     matches: (tokens, col, tableTokens) => {
+      const hasPersonToken = tableTokens.some((t) => PERSON_NAME_TABLES.has(t));
+      const hasNonPersonToken = tableTokens.some((t) => NON_PERSON_NAME_TABLES.has(t));
+      const isPersonScoped = hasPersonToken || !hasNonPersonToken;
       if (
         (tokens.includes('full') && tokens.includes('name')) ||
         col === 'fullname' ||
         (tokens.includes('display') && tokens.includes('name'))
       ) {
-        return !tableTokens.some((t) => NON_PERSON_NAME_TABLES.has(t));
+        return isPersonScoped;
       }
       if (col === 'name') {
-        return (
-          tableTokens.some((t) => PERSON_NAME_TABLES.has(t)) &&
-          !tableTokens.some((t) => NON_PERSON_NAME_TABLES.has(t))
-        );
+        return hasPersonToken;
       }
       return false;
     },
@@ -267,6 +296,26 @@ function isBooleanLikeGuard(column: ColumnMeta, tokens: readonly string[]): bool
   return false;
 }
 
+function isNonPiiSuffixGuard(tokens: readonly string[]): boolean {
+  const last = tokens[tokens.length - 1];
+  return last !== undefined && NON_PII_SUFFIX_TOKENS.has(last);
+}
+
+function isTypeCompatibleWithCategory(
+  normalizedType: ColumnMeta['normalizedType'],
+  category: PiiCategory,
+): boolean {
+  if (category === 'date_of_birth') {
+    return (
+      normalizedType === 'date' ||
+      normalizedType === 'datetime' ||
+      normalizedType === 'string' ||
+      normalizedType === 'unknown'
+    );
+  }
+  return normalizedType === 'string' || normalizedType === 'unknown';
+}
+
 function isSurrogateKey(
   column: ColumnMeta,
   fkColumns: ReadonlySet<DomainKey>,
@@ -307,16 +356,26 @@ export function classifySchemaPii(schema: RawSchemaMetadata): PiiFinding[] {
     const tableTokens = tokenizeIdentifier(table.name);
     for (const column of table.columns) {
       if (column.isGenerated) continue;
-      if (column.normalizedType === 'binary' || column.normalizedType === 'float') continue;
+      if (
+        column.normalizedType === 'binary' ||
+        column.normalizedType === 'float' ||
+        column.normalizedType === 'boolean' ||
+        column.normalizedType === 'json' ||
+        column.normalizedType === 'integer'
+      ) {
+        continue;
+      }
 
       const tokens = tokenizeIdentifier(column.name);
       if (isBooleanLikeGuard(column, tokens)) continue;
+      if (isNonPiiSuffixGuard(tokens)) continue;
 
       // Address-like tokens combined with "ip" belong to ip_address, checked earlier in rule order.
       const normalizedCol = tokens.join('_');
       const surrogate = isSurrogateKey(column, fkCols, table.id);
 
       for (const rule of HEURISTIC_RULES) {
+        if (!isTypeCompatibleWithCategory(column.normalizedType, rule.category)) continue;
         if (surrogate && !rule.allowOnSurrogateKey) continue;
         if (rule.matches(tokens, normalizedCol, tableTokens)) {
           findings.push({

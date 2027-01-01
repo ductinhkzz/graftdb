@@ -27,5 +27,8 @@ describe('reusable GitHub Action manifest (action.yml)', () => {
     expect(content).toContain('new Map([');
     expect(content).toContain('EOF_${randomBytes(16).toString("hex")}');
     expect(content).toContain('execFileSync("npx"');
+    expect(content).toContain('::add-mask::');
+    expect(content).toContain('--canary-file');
+    expect(content).toContain('GITHUB_STEP_SUMMARY');
   });
 });

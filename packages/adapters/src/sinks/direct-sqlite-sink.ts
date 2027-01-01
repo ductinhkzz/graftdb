@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   err,
   ok,
@@ -11,9 +11,11 @@ import {
   type GraftError,
   type Result,
   type RowRecord,
+  type SinkBeginOptions,
   type TableId,
 } from '@ghost-alpha/graftdb-contracts';
 import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
+import { loadNodeSqlite } from '../dialects/sqlite/load-sqlite.js';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 
@@ -31,6 +33,7 @@ function toSqliteParam(value: CellValue): SQLInputValue {
     return value;
   }
   if (value instanceof Uint8Array) return value;
+  if ('pgArray' in value) return JSON.stringify(value.pgArray);
   return JSON.stringify(value.json);
 }
 
@@ -88,10 +91,15 @@ export function validateSqliteTargetSafety(
 export class DirectSqliteSink implements ExportSink {
   private db: DatabaseSync | null = null;
   private inTransaction = false;
+  private disabledFkChecks = false;
 
   constructor(private readonly options: DirectSqliteSinkOptions) {}
 
-  async begin(_insertionOrder: readonly TableId[], signal: AbortSignalLike): Promise<void> {
+  async begin(
+    _insertionOrder: readonly TableId[],
+    signal: AbortSignalLike,
+    beginOptions?: SinkBeginOptions,
+  ): Promise<void> {
     if (signal.aborted) {
       throw new Error('Direct SQLite export cancelled before begin');
     }
@@ -101,12 +109,12 @@ export class DirectSqliteSink implements ExportSink {
       throw new Error(safety.error.message);
     }
 
-    const db = new DatabaseSync(this.options.targetPath);
+    const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+    const db = new DatabaseSyncCtor(this.options.targetPath);
     this.db = db;
     try {
-      db.exec('PRAGMA foreign_keys = ON;');
-
       if (this.options.ddlStatements !== undefined && this.options.ddlStatements.length > 0) {
+        db.exec('PRAGMA foreign_keys = ON;');
         const existingRows = db
           .prepare(
             `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
@@ -119,6 +127,8 @@ export class DirectSqliteSink implements ExportSink {
         }
       }
 
+      this.disabledFkChecks = beginOptions?.disableFkChecks ?? false;
+      db.exec(this.disabledFkChecks ? 'PRAGMA foreign_keys = OFF;' : 'PRAGMA foreign_keys = ON;');
       db.exec('BEGIN TRANSACTION;');
       this.inTransaction = true;
     } catch (error) {
@@ -191,6 +201,10 @@ export class DirectSqliteSink implements ExportSink {
 
     db.exec('COMMIT;');
     this.inTransaction = false;
+    if (this.disabledFkChecks) {
+      db.exec('PRAGMA foreign_keys = ON;');
+      this.disabledFkChecks = false;
+    }
     db.close();
     this.db = null;
   }

@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   asColumnName,
   asEdgeId,
@@ -23,6 +23,7 @@ import type {
   IntrospectOptions,
   SchemaIntrospector,
 } from '@ghost-alpha/graftdb-core';
+import { loadNodeSqlite } from './load-sqlite.js';
 
 const SQLITE_SCHEMA = 'main';
 
@@ -137,12 +138,13 @@ export class SqliteSchemaIntrospector implements SchemaIntrospector {
 
   constructor(private readonly dbPath: string) {}
 
-  private ensureOpen(): Result<DatabaseSync, GraftError> {
+  private async ensureOpen(): Promise<Result<DatabaseSync, GraftError>> {
     if (this.db !== null) {
       return ok(this.db);
     }
     try {
-      this.db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+      this.db = new DatabaseSyncCtor(this.dbPath, { readOnly: true });
       return ok(this.db);
     } catch (error) {
       return err({
@@ -160,7 +162,7 @@ export class SqliteSchemaIntrospector implements SchemaIntrospector {
       return err({ code: 'CANCELLED', message: 'SQLite introspection cancelled' });
     }
 
-    const dbResult = this.ensureOpen();
+    const dbResult = await this.ensureOpen();
     if (!dbResult.ok) return err(dbResult.error);
     const db = dbResult.value;
 
@@ -417,7 +419,7 @@ export class SqliteSchemaIntrospector implements SchemaIntrospector {
       return err({ code: 'CANCELLED', message: 'SQLite sampling cancelled' });
     }
 
-    const dbResult = this.ensureOpen();
+    const dbResult = await this.ensureOpen();
     if (!dbResult.ok) return err(dbResult.error);
     const db = dbResult.value;
 

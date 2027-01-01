@@ -12,7 +12,7 @@ export function formatVerifyReport(report: VerifyReport): string {
   ];
 
   for (const check of report.checks) {
-    const marker = check.passed ? 'PASS' : 'FAIL';
+    const marker = check.skipped ? 'SKIP' : check.passed ? 'PASS' : 'FAIL';
     lines.push(`  [${marker}] ${check.kind}: ${check.details}`);
     if (check.violations !== undefined && check.violations.length > 0) {
       for (const v of check.violations) {

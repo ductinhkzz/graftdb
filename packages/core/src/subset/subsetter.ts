@@ -44,6 +44,7 @@ export interface ExecutePullOptions {
   readonly config: GraftConfig;
   readonly format: ExportFormat;
   readonly secretBytes: Uint8Array;
+  readonly includeSchemas?: readonly string[];
   readonly batchSize?: number;
   readonly autoAnonymizeDetected?: boolean;
   readonly nowMs?: () => number;
@@ -97,6 +98,8 @@ interface ClosureState {
   readonly seenAltKeysByEdge: Map<EdgeId, Set<EncodedTupleKey>>;
   readonly pendingUpward: Map<EdgeId, Set<EncodedTupleKey>>;
   readonly pendingDownward: Map<string, PendingDownwardBatch>;
+  readonly skippedKeylessChildren: Set<TableId>;
+  readonly warnings: string[];
   totalSelected: number;
 }
 
@@ -232,6 +235,16 @@ function enqueueRowNeighbors(
   for (const childEdge of state.graph.childrenOf.get(tableId) ?? []) {
     if (state.nullifyEdgeIds.has(childEdge.id)) continue;
     if (childEdge.fromTable === childEdge.toTable) continue; // Avoid exploding self-ref trees blindly
+    const childMeta = state.graph.tablesById.get(childEdge.fromTable);
+    if (childMeta !== undefined && childMeta.primaryKey.length === 0) {
+      if (!state.skippedKeylessChildren.has(childEdge.fromTable)) {
+        state.skippedKeylessChildren.add(childEdge.fromTable);
+        state.warnings.push(
+          `Skipped downward expansion into PK-less table "${childEdge.fromTable}".`,
+        );
+      }
+      continue;
+    }
     const childLimit = state.childLimitByEdgeId.get(childEdge.id) ?? state.caps.defaultChildLimit;
     if (childLimit <= 0) continue;
 
@@ -529,8 +542,8 @@ async function exportSingleTable(params: ExportTableParams): Promise<Result<numb
   }
 
   // Sort canonical encoded PK keys lexicographically so row order is 100% deterministic.
+  // Decode tuples lazily per chunk so peak transient RAM stays bounded by batchSize.
   const sortedKeys = [...selectedKeys].toSorted(compareStrings);
-  const pkTuples = sortedKeys.map(decodeTupleKey);
 
   const exportColumns = table.columns.filter((c) => !c.isGenerated).map((c) => c.name);
   const safeBatchSize = Math.max(
@@ -540,85 +553,97 @@ async function exportSingleTable(params: ExportTableParams): Promise<Result<numb
       Math.floor(session.capabilities.maxBindParameters / Math.max(1, table.primaryKey.length)),
     ),
   );
-  const pkChunks = chunkArray(pkTuples, safeBatchSize);
-
-  const stream = session.streamRowsByPrimaryKeys(
-    table.id,
-    table.primaryKey,
-    pkChunks,
-    exportColumns,
-    signal,
-  );
+  const keyChunks = chunkArray(sortedKeys, safeBatchSize);
 
   let rowsExported = 0;
-  const iterator = stream[Symbol.asyncIterator]();
 
-  const processNextBatch = (): Promise<Result<number, GraftError>> => {
+  const processBatchStream = async (
+    chunkKeys: readonly EncodedTupleKey[],
+  ): Promise<Result<void, GraftError>> => {
     if (signal.aborted) {
-      return Promise.resolve(err({ code: 'CANCELLED', message: 'Export cancelled' }));
+      return err({ code: 'CANCELLED', message: 'Export cancelled' });
     }
-    return iterator.next().then(async (step) => {
-      if (step.done) return ok(rowsExported);
-      if (!step.value.ok) return err(step.value.error);
+    const chunkTuples = chunkKeys.map(decodeTupleKey);
+    const stream = session.streamRowsByPrimaryKeys(
+      table.id,
+      table.primaryKey,
+      [chunkTuples],
+      exportColumns,
+      signal,
+    );
+    const iterator = stream[Symbol.asyncIterator]();
 
-      const transformedRows: RowRecord[] = [];
-      const deferredBatch: DeferredUpdateRecord[] = [];
+    const processNextBatch = (): Promise<Result<void, GraftError>> => {
+      if (signal.aborted) {
+        return Promise.resolve(err({ code: 'CANCELLED', message: 'Export cancelled' }));
+      }
+      return iterator.next().then(async (step) => {
+        if (step.done) return ok(undefined);
+        if (!step.value.ok) return err(step.value.error);
 
-      for (const rawRow of step.value.value) {
-        const working: Record<string, CellValue> = {};
-        for (const col of exportColumns) {
-          working[col] = params.nullifyCols.has(col) ? null : (rawRow[col] ?? null);
-        }
+        const transformedRows: RowRecord[] = [];
+        const deferredBatch: DeferredUpdateRecord[] = [];
 
-        const anonymized = pseudonymizer.pseudonymizeRow(table.id, working);
-        const phase1Row: Record<string, CellValue> = { ...anonymized };
+        for (const rawRow of step.value.value) {
+          const working: Record<string, CellValue> = {};
+          for (const col of exportColumns) {
+            working[col] = params.nullifyCols.has(col) ? null : (rawRow[col] ?? null);
+          }
 
-        if (params.deferredEdges.length > 0) {
-          const fkUpdates: Record<string, CellValue> = {};
-          for (const deferred of params.deferredEdges) {
-            for (const col of deferred.nullableColumnsToDefer) {
-              const val = phase1Row[col] ?? null;
-              if (val !== null) {
-                fkUpdates[col] = val;
-                phase1Row[col] = null;
+          const anonymized = pseudonymizer.pseudonymizeRow(table.id, working);
+          const phase1Row: Record<string, CellValue> = { ...anonymized };
+
+          if (params.deferredEdges.length > 0) {
+            const fkUpdates: Record<string, CellValue> = {};
+            for (const deferred of params.deferredEdges) {
+              for (const col of deferred.nullableColumnsToDefer) {
+                const val = phase1Row[col] ?? null;
+                if (val !== null) {
+                  fkUpdates[col] = val;
+                  phase1Row[col] = null;
+                }
               }
             }
+            if (Object.keys(fkUpdates).length > 0) {
+              deferredBatch.push({
+                table: table.id,
+                pkColumns: table.primaryKey,
+                pkValues: table.primaryKey.map((pkCol) => anonymized[pkCol] ?? null),
+                fkUpdates,
+              });
+            }
           }
-          if (Object.keys(fkUpdates).length > 0) {
-            deferredBatch.push({
-              table: table.id,
-              pkColumns: table.primaryKey,
-              pkValues: table.primaryKey.map((pkCol) => anonymized[pkCol] ?? null),
-              fkUpdates,
-            });
-          }
+
+          transformedRows.push(phase1Row);
         }
 
-        transformedRows.push(phase1Row);
-      }
+        if (deferredBatch.length > 0) {
+          const appendRes = await runSequential(deferredBatch, async (rec) => {
+            await spillStore.append(rec);
+            return ok(undefined);
+          });
+          if (!appendRes.ok) return err(appendRes.error);
+        }
 
-      if (deferredBatch.length > 0) {
-        const appendRes = await runSequential(deferredBatch, async (rec) => {
-          await spillStore.append(rec);
-          return ok(undefined);
+        await sink.writeTableBatch(table.id, exportColumns, transformedRows, signal);
+        rowsExported += transformedRows.length;
+        params.onProgress?.({
+          stage: 'export',
+          table: table.id,
+          rowsExported,
+          tableTotal: selectedKeys.size,
         });
-        if (!appendRes.ok) return err(appendRes.error);
-      }
 
-      await sink.writeTableBatch(table.id, exportColumns, transformedRows, signal);
-      rowsExported += transformedRows.length;
-      params.onProgress?.({
-        stage: 'export',
-        table: table.id,
-        rowsExported,
-        tableTotal: selectedKeys.size,
+        return processNextBatch();
       });
+    };
 
-      return processNextBatch();
-    });
+    return processNextBatch();
   };
 
-  return processNextBatch();
+  const res = await runSequential(keyChunks, processBatchStream);
+  if (!res.ok) return err(res.error);
+  return ok(rowsExported);
 }
 
 /**
@@ -642,7 +667,12 @@ export async function executePull(
     return err({ code: 'CANCELLED', message: 'Pull cancelled before start' });
   }
 
-  const schemaResult = await deps.source.introspector.introspect({}, signal);
+  const requestedSchemas = options.includeSchemas ?? options.config.schemas;
+  const introspectOpts =
+    requestedSchemas !== undefined && requestedSchemas.length > 0
+      ? { includeSchemas: requestedSchemas }
+      : {};
+  const schemaResult = await deps.source.introspector.introspect(introspectOpts, signal);
   if (!schemaResult.ok) return err(schemaResult.error);
   const schema = schemaResult.value;
   deps.onProgress?.({ stage: 'introspect', tableCount: schema.tables.length });
@@ -709,9 +739,15 @@ export async function executePull(
 
   const nullifyEdgeIds = new Set<EdgeId>();
   const childLimitByEdgeId = new Map<EdgeId, number>();
+  const pullWarnings: string[] = [];
   for (const override of options.config.edges ?? []) {
     const matchedEdge = edgesById.get(asEdgeId(override.edgeId));
-    if (matchedEdge === undefined) continue;
+    if (matchedEdge === undefined) {
+      pullWarnings.push(
+        `Edge override "${override.edgeId}" did not match any edge in the schema graph and was ignored.`,
+      );
+      continue;
+    }
     if (override.action === 'nullify') nullifyEdgeIds.add(matchedEdge.id);
     if (override.childLimit !== undefined) {
       childLimitByEdgeId.set(matchedEdge.id, override.childLimit);
@@ -736,6 +772,8 @@ export async function executePull(
     seenAltKeysByEdge: new Map(),
     pendingUpward: new Map(),
     pendingDownward: new Map(),
+    skippedKeylessChildren: new Set(),
+    warnings: pullWarnings,
     totalSelected: 0,
   };
 
@@ -874,7 +912,7 @@ export async function executePull(
       anonymizedColumnCount: pseudonymizer.anonymizedColumns.length,
       durationMs,
       tableRowCounts,
-      warnings: [...plan.warnings, ...pseudonymizer.warnings],
+      warnings: [...plan.warnings, ...pseudonymizer.warnings, ...state.warnings],
     });
   } catch (error) {
     if (sinkStarted) {

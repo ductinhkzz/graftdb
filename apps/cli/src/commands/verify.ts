@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { VerifyTargetKind } from '@ghost-alpha/graftdb-contracts';
@@ -41,6 +41,7 @@ export async function runVerifyCommand(
         'target-env': { type: 'string' };
         schema: { type: 'string'; multiple: true };
         canary: { type: 'string'; multiple: true };
+        'canary-file': { type: 'string' };
         'expected-sha256': { type: 'string' };
         json: { type: 'boolean'; default: false };
       };
@@ -57,6 +58,7 @@ export async function runVerifyCommand(
         'target-env': { type: 'string' },
         schema: { type: 'string', multiple: true },
         canary: { type: 'string', multiple: true },
+        'canary-file': { type: 'string' },
         'expected-sha256': { type: 'string' },
         json: { type: 'boolean', default: false },
       },
@@ -128,11 +130,25 @@ export async function runVerifyCommand(
     }
   }
 
+  const canaries: string[] = [...(parsed.values.canary ?? [])];
+  if (parsed.values['canary-file'] !== undefined) {
+    const canaryFilePath = resolve(parsed.values['canary-file']);
+    if (!existsSync(canaryFilePath)) {
+      io.stderr(`Error: canary file not found: ${parsed.values['canary-file']}\n`);
+      return 1;
+    }
+    const fileLines = readFileSync(canaryFilePath, 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    canaries.push(...fileLines);
+  }
+
   const result = await verifyArtifact(
     { verifier },
     {
       targetKind: kind,
-      ...(parsed.values.canary !== undefined ? { canaries: parsed.values.canary } : {}),
+      ...(canaries.length > 0 ? { canaries } : {}),
       ...(parsed.values['expected-sha256'] !== undefined
         ? { expectedDigest: parsed.values['expected-sha256'] }
         : {}),

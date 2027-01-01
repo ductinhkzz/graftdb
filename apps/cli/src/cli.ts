@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { runDemoCommand } from './commands/demo.js';
 import { runInitCommand } from './commands/init.js';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
@@ -27,11 +28,18 @@ const VERSION = readCliVersion();
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 
 Usage:
+  graftdb demo    [--studio] [--no-open] [--port <port>] [--json]
   graftdb init    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb verify  --kind <sqlite|postgres|mysql|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
-  graftdb studio  (--db <path|url> | --db-env <ENV_VAR>) [options]
+  graftdb studio  [--db <path|url> | --db-env <ENV_VAR> | --demo] [options]
+
+Demo Options:
+  --studio                             Launch interactive GraftDB Studio on built-in synthetic SaaS DB
+  --no-open                            Do not auto-open the system browser
+  --port <0..65535>                    Loopback port on 127.0.0.1 (default: ephemeral)
+  --json                               Emit machine-readable JSON summary
 
 Init Options:
   --db <path|url>                      SQLite path, PostgreSQL URL, or MySQL URL (read-only)
@@ -45,6 +53,8 @@ Init Options:
   --target-limit <1..500000>           Default sample limit per auto-selected target (default: 100)
   --sample                             Boost PII rule detection with bounded read-only samples
   --sample-limit <1..50>               Max sampled rows per table (default: 20)
+  --env-file <path>                    Load environment variables from a specific .env file
+  --no-env-file                        Disable automatic .env / .env.local loading
   --force                              Overwrite existing output file
   --json                               Emit machine-readable JSON summary
 
@@ -56,18 +66,25 @@ Inspect Options:
   --sample                             Boost PII detection with bounded read-only samples
   --sample-limit <1..50>               Max sampled rows per table (default: 20)
   --on-unbreakable-cycle <policy>      error | defer-constraints | disable-fk-checks (default: error)
+  --env-file <path>                    Load environment variables from a specific .env file
+  --no-env-file                        Disable automatic .env / .env.local loading
   --json                               Emit machine-readable JSON report
 
 Pull Options:
   --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
   --db-env <ENV_VAR>                   Read source DB URL/path from env var
   --target-env <ENV_VAR>               Read direct-postgres / direct-mysql target URL from env var
+  --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
   --out <path>                         Output file (sql/sqlite) or directory (jsonl/ts-seed)
   --format <fmt>                       sql | jsonl | ts-seed | sqlite | postgres | mysql (default: sql)
   --framework <prisma|drizzle|generic> Seed script framework for ts-seed (default: generic)
   --config <graftdb.yaml>              Declarative config file (env var references only)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
+  --ephemeral-secret                   Generate a one-off secret when secret env var is unset (non-deterministic)
+  --env-file <path>                    Load environment variables from a specific .env file
+  --no-env-file                        Disable automatic .env / .env.local loading
   --include-ddl                        Include CREATE TABLE/INDEX DDL in SQLite SQL dump
   --no-auto-pii                        Only apply explicit PII rules from config
   --allow-remote-target                Allow writing to non-local PostgreSQL/MySQL target host
@@ -79,17 +96,21 @@ Verify Options:
   --target-env <ENV_VAR>                    Read PostgreSQL/MySQL URL from env var
   --schema <name>                           PostgreSQL schema or MySQL database (repeatable)
   --canary <text>                           Fail if plaintext PII canary appears (repeatable)
+  --canary-file <path>                      Read newline-separated PII canaries from a file (keeps secrets out of argv)
   --expected-sha256 <hex>                   Verify cross-run determinism against expected digest
   --json                                    Emit machine-readable JSON report
 
 Studio Options:
   --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
   --db-env <ENV_VAR>                   Read source DB URL/path from env var
+  --demo                               Launch on built-in synthetic SaaS demo DB
   --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
   --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
   --config <graftdb.yaml>              Enable comment-preserving saving to graftdb.yaml
   --port <0..65535>                    Loopback port on 127.0.0.1 (default: ephemeral)
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
+  --env-file <path>                    Load environment variables from a specific .env file
+  --no-env-file                        Disable automatic .env / .env.local loading
   --out-dir <dir>                      Allowed output directory for Studio pulls (default: cwd)
   --no-open                            Do not auto-open the system browser
 
@@ -115,6 +136,9 @@ export async function runCli(
   if (command === '-v' || command === '--version') {
     io.stdout(`${VERSION}\n`);
     return 0;
+  }
+  if (command === 'demo') {
+    return runDemoCommand(rest, signal, io, env);
   }
   if (command === 'init') {
     return runInitCommand(rest, signal, io, env);

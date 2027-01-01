@@ -24,6 +24,7 @@ import type {
   SchemaIntrospector,
 } from '@ghost-alpha/graftdb-core';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from './pg-quote.js';
+import { PG_DETERMINISTIC_TYPES } from './pg-types.js';
 
 export const PG_CAPABILITIES: DialectCapabilities = {
   kind: 'postgres',
@@ -117,6 +118,7 @@ function parsePgMaxLength(formatType: string): number | null {
 export function pgValueToCell(raw: unknown, isJsonColumn: boolean): CellValue {
   if (raw === null || raw === undefined) return null;
   if (isJsonColumn) return { json: raw };
+  if (Array.isArray(raw)) return { pgArray: raw };
   if (typeof raw === 'boolean' || typeof raw === 'number' || typeof raw === 'bigint') return raw;
   if (typeof raw === 'string') return raw;
   if (raw instanceof Date) return raw.toISOString();
@@ -139,13 +141,17 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
   private pool: Pool | null = null;
   private knownColumnsByTable = new Map<TableId, Map<ColumnName, NormalizedColumnType>>();
 
-  constructor(private readonly connectionUrl: string) {}
+  constructor(
+    private readonly connectionUrl: string,
+    private readonly defaultSchemas: readonly string[] = ['public'],
+  ) {}
 
   private getPool(): Pool {
     if (this.pool === null) {
       this.pool = new Pool({
         connectionString: this.connectionUrl,
         max: 4,
+        types: PG_DETERMINISTIC_TYPES,
         options: '-c default_transaction_read_only=on -c statement_timeout=30000',
       });
     }
@@ -163,7 +169,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
     const schemas =
       options.includeSchemas !== undefined && options.includeSchemas.length > 0
         ? [...options.includeSchemas]
-        : ['public'];
+        : [...this.defaultSchemas];
 
     const pool = this.getPool();
     try {
@@ -172,7 +178,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
           `SELECT n.nspname AS schema_name, c.relname AS table_name
            FROM pg_catalog.pg_class c
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-           WHERE c.relkind = 'r' AND n.nspname = ANY($1::text[])
+           WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND n.nspname = ANY($1::text[])
            ORDER BY n.nspname, c.relname`,
           [schemas],
         ),
@@ -185,12 +191,14 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
              a.attnotnull AS not_null,
              a.attgenerated AS attgenerated,
+             a.attidentity AS attidentity,
              pg_catalog.pg_get_expr(ad.adbin, ad.adrelid) AS default_expr
            FROM pg_catalog.pg_attribute a
            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
            LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
-           WHERE c.relkind = 'r'
+           WHERE c.relkind IN ('r', 'p')
+             AND NOT c.relispartition
              AND n.nspname = ANY($1::text[])
              AND a.attnum > 0
              AND NOT a.attisdropped
@@ -216,7 +224,8 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
            JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid
            JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid
            JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
-           WHERE t.relkind = 'r'
+           WHERE t.relkind IN ('r', 'p')
+             AND NOT t.relispartition
              AND n.nspname = ANY($1::text[])
              AND (ix.indisprimary OR ix.indisunique)
              AND ix.indisvalid
@@ -327,6 +336,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         const isPrimaryKey = pkOrdinal > 0;
         const nullable = !readBool(m, 'not_null') && !isPrimaryKey;
         const generatedFlag = readStr(m, 'attgenerated') ?? '';
+        const identityFlag = readStr(m, 'attidentity') ?? '';
         const normalizedType = normalizePgType(rawType);
 
         nullableByTable.get(id)?.set(colName, nullable);
@@ -339,6 +349,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
           primaryKeyOrdinal: pkOrdinal,
           isUnique: isPrimaryKey || (singleUniqueByTable.get(id)?.has(colName) ?? false),
           isGenerated: generatedFlag.length > 0,
+          ...(identityFlag === 'a' ? { isGeneratedAlwaysIdentity: true } : {}),
           maxLength: parsePgMaxLength(rawType),
           defaultExpr: readStr(m, 'default_expr'),
         });

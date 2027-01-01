@@ -529,4 +529,58 @@ describe('Studio loopback server security & APIs', () => {
     expect(html).toContain('GraftDB Studio');
     expect(html).toContain('<div id="root"></div>');
   });
+
+  it('supports HttpOnly session cookie reload, locks secretEnv, and blocks accidental file overwrites', async () => {
+    const { dir, handle } = await setupStudio({
+      withConfig: true,
+      env: { GRAFTDB_SECRET: 'studio-test-hmac-secret-1234', OTHER_SECRET: 'other-secret-value' },
+    });
+
+    // Exchange header token for HttpOnly SameSite=Strict cookie
+    const sessionRes = await fetch(`${handle.origin}/api/session`, {
+      method: 'POST',
+      headers: { 'X-GraftDB-Token': handle.token },
+    });
+    expect(sessionRes.status).toBe(200);
+    const setCookie = sessionRes.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Strict');
+    const cookiePair = setCookie.split(';')[0] ?? '';
+
+    // Reloaded SPA can fetch /api/schema using cookie without #token= fragment
+    const cookieSchema = await fetch(`${handle.origin}/api/schema`, {
+      headers: { Cookie: cookiePair },
+    });
+    expect(cookieSchema.status).toBe(200);
+    const schemaData = (await cookieSchema.json()) as StudioSchemaResponse;
+
+    // Client cannot override server-configured secretEnv
+    const badSecretEnv = await fetch(`${handle.origin}/api/pull`, {
+      method: 'POST',
+      headers: { 'X-GraftDB-Token': handle.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config: { ...schemaData.config, secretEnv: 'OTHER_SECRET' },
+        format: 'sql',
+        outputName: 'new.sql',
+      }),
+    });
+    expect(badSecretEnv.status).toBe(400);
+    const badSecretBody = (await badSecretEnv.json()) as { error: { code: string } };
+    expect(badSecretBody.error.code).toBe('SECRET_ENV_MISMATCH');
+
+    // Existing file overwrite requires explicit overwrite: true
+    await writeFile(join(dir, 'existing.sql'), '-- keep me', 'utf8');
+    const conflictRes = await fetch(`${handle.origin}/api/pull`, {
+      method: 'POST',
+      headers: { 'X-GraftDB-Token': handle.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        config: schemaData.config,
+        format: 'sql',
+        outputName: 'existing.sql',
+      }),
+    });
+    expect(conflictRes.status).toBe(409);
+    const conflictBody = (await conflictRes.json()) as { error: { code: string } };
+    expect(conflictBody.error.code).toBe('OUTPUT_EXISTS');
+  });
 });

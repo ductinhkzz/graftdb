@@ -121,4 +121,69 @@ describe('graftdb pull CLI', () => {
     expect(getStdout()).toContain('GraftDB Pull Complete (sqlite -> jsonl)');
     expect(existsSync(join(outDir, 'manifest.json'))).toBe(true);
   });
+
+  it('prints detailed CONFIG_VALIDATION field issues for invalid YAML', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'graftdb-bad-yaml-'));
+    tempDirs.push(dir);
+    const badConfig = join(dir, 'graftdb.yaml');
+    writeFileSync(
+      badConfig,
+      [
+        'version: 1',
+        'dialect: sqlite',
+        'sourceEnv: postgres://bad/inline',
+        'secretEnv: GRAFTDB_SECRET',
+        'targets: []',
+      ].join('\n'),
+      'utf8',
+    );
+    const { io, getStderr } = captureIo();
+    const code = await runCli(
+      [
+        'pull',
+        '--db',
+        join(dir, 'missing.sqlite'),
+        '--out',
+        join(dir, 'out.sql'),
+        '--config',
+        badConfig,
+      ],
+      new AbortController().signal,
+      io,
+      {},
+    );
+    expect(code).toBe(2);
+    expect(getStderr()).toContain('sourceEnv');
+    expect(getStderr()).toContain('targets');
+  });
+
+  it('supports --ephemeral-secret and --no-auto-pii without GRAFTDB_SECRET, plus graftdb demo', async () => {
+    const { dir, dbPath } = makeFixture();
+    const outPath = join(dir, 'ephemeral.sql');
+    const ephIo = captureIo();
+    const ephCode = await runCli(
+      ['pull', '--db', dbPath, '--out', outPath, '--target', 'users:1', '--ephemeral-secret'],
+      new AbortController().signal,
+      ephIo.io,
+      {},
+    );
+    expect(ephCode).toBe(0);
+    expect(ephIo.getStderr()).toContain('ephemeral secret');
+
+    const rawOut = join(dir, 'raw.sql');
+    const noPiiIo = captureIo();
+    const noPiiCode = await runCli(
+      ['pull', '--db', dbPath, '--out', rawOut, '--target', 'users:1', '--no-auto-pii'],
+      new AbortController().signal,
+      noPiiIo.io,
+      {},
+    );
+    expect(noPiiCode).toBe(0);
+
+    const demoIo = captureIo();
+    const demoCode = await runCli(['demo'], new AbortController().signal, demoIo.io, {});
+    expect(demoCode).toBe(0);
+    expect(demoIo.getStdout()).toContain('GraftDB Offline Demo');
+    expect(demoIo.getStdout()).toContain('PASS');
+  });
 });

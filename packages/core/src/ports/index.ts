@@ -93,6 +93,8 @@ export interface TransformContext {
   readonly table: TableId;
   readonly column: ColumnName;
   readonly maxLength: number | null;
+  readonly isUnique?: boolean;
+  readonly constantValue?: string;
   readonly hmacSha256: HmacSha256Fn;
 }
 

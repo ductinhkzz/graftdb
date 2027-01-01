@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { once } from 'node:events';
 import { join } from 'node:path';
 import type {
   ColumnName,
@@ -14,27 +13,19 @@ import type {
 import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 import { serializeCellForJson, serializeRowForJsonl } from '../serialization/cell-json.js';
+import { openSafeWriteStream, type SafeWriteStream } from '../serialization/safe-write-stream.js';
 
 function safeFileName(tableId: TableId): string {
   return `${tableId.replaceAll(/[^A-Za-z0-9._-]/g, '_')}.jsonl`;
 }
 
-function closeStream(stream: WriteStream): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    stream.once('error', reject);
-    stream.end(() => resolve());
-  });
-}
-
 async function writeWithHash(
-  stream: WriteStream,
+  stream: SafeWriteStream,
   hash: ReturnType<typeof createHash>,
   chunk: string,
 ): Promise<void> {
   hash.update(chunk);
-  if (!stream.write(chunk)) {
-    await once(stream, 'drain');
-  }
+  await stream.write(chunk);
 }
 
 function buildSeedScript(framework: SeedFramework): string {
@@ -290,7 +281,7 @@ export async function seedWithHandlers(
 
 interface OpenDataFile {
   readonly fileName: string;
-  readonly stream: WriteStream;
+  readonly stream: SafeWriteStream;
   readonly hash: ReturnType<typeof createHash>;
 }
 
@@ -335,9 +326,10 @@ export class SeedScriptSink implements ExportSink {
     const existing = this.files.get(table);
     if (existing !== undefined) return existing;
     const fileName = safeFileName(table);
-    const stream = createWriteStream(join(this.dataDir, fileName), {
+    const stream = openSafeWriteStream(join(this.dataDir, fileName), {
       encoding: 'utf8',
       mode: 0o600,
+      flags: 'wx',
     });
     const entry: OpenDataFile = {
       fileName,
@@ -374,7 +366,7 @@ export class SeedScriptSink implements ExportSink {
     const fileName = 'deferred-updates.jsonl';
     const relPath = `data/${fileName}`;
     const fullPath = join(this.dataDir, fileName);
-    const stream = createWriteStream(fullPath, { encoding: 'utf8', mode: 0o600 });
+    const stream = openSafeWriteStream(fullPath, { encoding: 'utf8', mode: 0o600, flags: 'wx' });
     const hash = createHash('sha256');
     let wroteAny = false;
 
@@ -396,7 +388,7 @@ export class SeedScriptSink implements ExportSink {
         })}\n`;
         await writeWithHash(stream, hash, line);
       });
-      await closeStream(stream);
+      await stream.close();
       if (wroteAny) {
         this.fileChecksums[relPath] = hash.digest('hex');
       } else {
@@ -415,7 +407,7 @@ export class SeedScriptSink implements ExportSink {
 
     await Promise.all(
       [...this.files.values()].map(async (entry) => {
-        await closeStream(entry.stream);
+        await entry.stream.close();
         this.fileChecksums[`data/${entry.fileName}`] = entry.hash.digest('hex');
       }),
     );

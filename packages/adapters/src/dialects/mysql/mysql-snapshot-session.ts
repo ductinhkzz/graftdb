@@ -39,7 +39,10 @@ function toMysqlParam(value: CellValue): unknown {
   if (typeof value === 'boolean') return value ? 1 : 0;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === 'object') return JSON.stringify(value.json) ?? 'null';
+  if (typeof value === 'object') {
+    if ('pgArray' in value) return JSON.stringify(value.pgArray) ?? '[]';
+    return JSON.stringify(value.json) ?? 'null';
+  }
   return value;
 }
 
@@ -432,7 +435,7 @@ export class MysqlSourceAdapter implements SourceDialectAdapter {
     private readonly connectionUrl: string,
     private readonly includeSchemas?: readonly string[],
   ) {
-    this.introspector = new MysqlSchemaIntrospector(connectionUrl);
+    this.introspector = new MysqlSchemaIntrospector(connectionUrl, includeSchemas);
   }
 
   private getPool(): Pool {

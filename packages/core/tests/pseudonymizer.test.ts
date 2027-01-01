@@ -6,6 +6,7 @@ import {
   makeDomainKey,
   makeTableId,
   type ColumnMeta,
+  type TableId,
   type TableMeta,
 } from '@ghost-alpha/graftdb-contracts';
 import { createPseudonymizer, type HmacSha256Fn } from '../src/index.js';
@@ -203,5 +204,125 @@ describe('createPseudonymizer', () => {
     expect(typeof salary).toBe('number');
     expect(Number(salary)).toBeGreaterThanOrEqual(90_000);
     expect(Number(salary)).toBeLessThanOrEqual(110_000);
+  });
+
+  it('handles numeric/bigint strings, epoch DOBs, constant transformer, unique collision safety, min(maxLength), and drift warnings', () => {
+    const aId = makeTableId('public', 'accounts');
+    const bId = makeTableId('public', 'audit_accounts');
+    const map = new Map<TableId, TableMeta>([
+      [
+        aId,
+        {
+          id: aId,
+          schema: 'public',
+          name: 'accounts',
+          columns: [
+            col('email', 255, true),
+            col('ssn', 32, true),
+            col('phone', 20, true),
+            col('ip', 45, true),
+            col('password_hash', 100),
+            col('balance', null),
+            col('big_balance', null),
+            col('dob_epoch', null),
+          ],
+          primaryKey: [],
+          uniqueConstraints: [],
+          foreignKeys: [],
+        },
+      ],
+      [
+        bId,
+        {
+          id: bId,
+          schema: 'public',
+          name: 'audit_accounts',
+          columns: [col('email', 24, false)],
+          primaryKey: [],
+          uniqueConstraints: [],
+          foreignKeys: [],
+        },
+      ],
+    ]);
+
+    const eq = [
+      {
+        canonicalDomainKey: makeDomainKey(aId, asColumnName('email')),
+        rootTable: aId,
+        rootColumn: asColumnName('email'),
+        members: [
+          makeDomainKey(aId, asColumnName('email')),
+          makeDomainKey(bId, asColumnName('email')),
+        ],
+      },
+    ];
+
+    const p = createPseudonymizer({
+      secretBytes: Buffer.from('p0-secret-key-bytes-1234', 'utf8'),
+      hmacSha256: testHmac,
+      equivalenceClasses: eq,
+      explicitRules: [
+        { table: 'public.accounts', column: 'email', transformer: 'email' },
+        { table: 'public.accounts', column: 'ssn', transformer: 'redact' },
+        { table: 'public.accounts', column: 'phone', transformer: 'phone' },
+        { table: 'public.accounts', column: 'ip', transformer: 'ip_address' },
+        {
+          table: 'public.accounts',
+          column: 'password_hash',
+          transformer: 'constant',
+          value: '$2b$10$devhash',
+        },
+        { table: 'public.accounts', column: 'balance', transformer: 'number_jitter' },
+        { table: 'public.accounts', column: 'big_balance', transformer: 'number_jitter' },
+        { table: 'public.accounts', column: 'dob_epoch', transformer: 'date_shift' },
+        { table: 'public.missing_table', column: 'email', transformer: 'email' },
+        { table: 'public.accounts', column: 'renamed_col', transformer: 'phone' },
+      ],
+      detectedFindings: [],
+      tablesById: map,
+      defaultSchema: 'public',
+      autoAnonymizeDetected: false,
+    });
+
+    // FK equivalence class uses min(maxLength) = 24 for both columns
+    const emailA = String(
+      p.pseudonymizeCell(aId, asColumnName('email'), 'alice.very.long@example.test'),
+    );
+    const emailB = String(
+      p.pseudonymizeCell(bId, asColumnName('email'), 'alice.very.long@example.test'),
+    );
+    expect(emailA).toBe(emailB);
+    expect(emailA.length).toBeLessThanOrEqual(24);
+
+    // UNIQUE redact/phone/ip are distinct for distinct inputs
+    expect(p.pseudonymizeCell(aId, asColumnName('ssn'), '111-11-1111')).not.toBe(
+      p.pseudonymizeCell(aId, asColumnName('ssn'), '222-22-2222'),
+    );
+    expect(String(p.pseudonymizeCell(aId, asColumnName('phone'), '+15550001111'))).toMatch(
+      /^\+19\d{10}$/,
+    );
+    expect(String(p.pseudonymizeCell(aId, asColumnName('ip'), '1.2.3.4'))).toMatch(/^2001:db8:/);
+
+    // Constant transformer
+    expect(p.pseudonymizeCell(aId, asColumnName('password_hash'), 'real-bcrypt')).toBe(
+      '$2b$10$devhash',
+    );
+
+    // PG NUMERIC / BIGINT strings jitter instead of leaking unchanged
+    const numeric = String(p.pseudonymizeCell(aId, asColumnName('balance'), '125000.50'));
+    expect(numeric).toMatch(/^\d+\.\d{2}$/);
+    expect(numeric).not.toBe('125000.50');
+    const big = String(p.pseudonymizeCell(aId, asColumnName('big_balance'), '9007199254740993'));
+    expect(big).toMatch(/^\d+$/);
+    expect(big).not.toBe('9007199254740993');
+
+    // Epoch number shifts deterministically
+    const dobEpoch = p.pseudonymizeCell(aId, asColumnName('dob_epoch'), 803_174_400);
+    expect(typeof dobEpoch).toBe('number');
+    expect(dobEpoch).not.toBe(803_174_400);
+
+    // Schema drift warnings emitted for unknown table/column
+    expect(p.warnings.some((w) => w.includes('missing_table'))).toBe(true);
+    expect(p.warnings.some((w) => w.includes('renamed_col'))).toBe(true);
   });
 });

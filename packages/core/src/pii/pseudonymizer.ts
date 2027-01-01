@@ -79,6 +79,7 @@ function canonicalizeCell(value: Exclude<CellValue, null>): string {
   if (typeof value === 'bigint') return `I:${value.toString()}`;
   if (typeof value === 'number') return `N:${Object.is(value, -0) ? '0' : value.toString()}`;
   if (value instanceof Uint8Array) return `X:${bytesToHex(value, 0, value.length)}`;
+  if ('pgArray' in value) return `A:${JSON.stringify(value.pgArray)}`;
   return `J:${JSON.stringify(value.json)}`;
 }
 
@@ -162,10 +163,14 @@ function buildDeterministicUuid(digest: Uint8Array): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-function shiftDateString(input: string, digest: Uint8Array): string {
+function computeDayOffset(digest: Uint8Array): number {
   // Deterministic signed shift in [-30, +30] days (excluding 0 so values actually change).
   const rawOffset = (uint32At(digest, 0) % 60) - 30;
-  const dayOffset = rawOffset >= 0 ? rawOffset + 1 : rawOffset;
+  return rawOffset >= 0 ? rawOffset + 1 : rawOffset;
+}
+
+function shiftDateString(input: string, digest: Uint8Array): string {
+  const dayOffset = computeDayOffset(digest);
   const datePart = input.slice(0, 10);
   if (
     datePart.length === 10 &&
@@ -180,6 +185,36 @@ function shiftDateString(input: string, digest: Uint8Array): string {
   return new Date(Date.UTC(2000, 0, 1 + (uint32At(digest, 0) % 7300))).toISOString().slice(0, 10);
 }
 
+function shiftEpochNumber(input: number, digest: Uint8Array): number {
+  const dayOffset = computeDayOffset(digest);
+  // Heuristic: values >= 1e11 are epoch milliseconds; smaller values are epoch seconds.
+  const unitMs = Math.abs(input) >= 1e11 ? 86_400_000 : 86_400;
+  return Math.trunc(input) + dayOffset * unitMs;
+}
+
+function jitterNumericString(input: string, digest: Uint8Array): string {
+  const trimmed = input.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return input;
+  const bps = BigInt(9000 + (uint32At(digest, 0) % 2001));
+  const dotIdx = trimmed.indexOf('.');
+  if (dotIdx === -1) {
+    return ((BigInt(trimmed) * bps) / 10_000n).toString();
+  }
+  const negative = trimmed.startsWith('-');
+  const unsigned = negative ? trimmed.slice(1) : trimmed;
+  const uDot = unsigned.indexOf('.');
+  const intPart = unsigned.slice(0, uDot);
+  const fracPart = unsigned.slice(uDot + 1);
+  const scale = fracPart.length;
+  const scaledValue = BigInt(`${intPart}${fracPart}`);
+  const jittered = (scaledValue * bps) / 10_000n;
+  const digits = jittered.toString().padStart(scale + 1, '0');
+  const outInt = digits.slice(0, digits.length - scale);
+  const outFrac = digits.slice(digits.length - scale);
+  const sign = negative && jittered !== 0n ? '-' : '';
+  return `${sign}${outInt}.${outFrac}`;
+}
+
 function jitterNumber(input: Exclude<CellValue, null>, digest: Uint8Array): CellValue {
   // Deterministic factor in [0.90, 1.10].
   const ratio = 0.9 + (uint32At(digest, 0) / 0xffff_ffff) * 0.2;
@@ -190,10 +225,27 @@ function jitterNumber(input: Exclude<CellValue, null>, digest: Uint8Array): Cell
   if (typeof input === 'number' && Number.isFinite(input)) {
     return Number.isInteger(input) ? Math.round(input * ratio) : Number((input * ratio).toFixed(4));
   }
+  if (typeof input === 'string') {
+    return jitterNumericString(input, digest);
+  }
   return input;
 }
 
-function buildTestNetIp(digest: Uint8Array): string {
+function buildTestNetIp(digest: Uint8Array, isUnique: boolean, maxLength: number | null): string {
+  if (isUnique) {
+    if (maxLength === null || maxLength >= 29) {
+      // RFC 3849 IPv6 documentation range (64-bit collision-free entropy).
+      const h0 = bytesToHex(digest, 0, 2);
+      const h1 = bytesToHex(digest, 2, 2);
+      const h2 = bytesToHex(digest, 4, 2);
+      const h3 = bytesToHex(digest, 6, 2);
+      return `2001:db8:${h0}:${h1}:${h2}:${h3}`;
+    }
+    // Benchmarking IPv4 range (RFC 2544) giving 65k+ unique values when constrained to IPv4 length.
+    const b1 = digest[0] ?? 0;
+    const b2 = 1 + ((digest[1] ?? 0) % 254);
+    return clampLength(`198.18.${b1}.${b2}`, maxLength);
+  }
   // RFC 5737 TEST-NET-1/2/3 documentation ranges (safe, non-routable).
   const prefixes = ['192.0.2', '198.51.100', '203.0.113'] as const;
   const prefix = prefixes[(digest[0] ?? 0) % 3] ?? '192.0.2';
@@ -201,10 +253,44 @@ function buildTestNetIp(digest: Uint8Array): string {
   return `${prefix}.${lastOctet}`;
 }
 
-function buildSyntheticPhone(digest: Uint8Array, maxLength: number | null): string {
+function uint40Mod(bytes: Uint8Array, mod: bigint): bigint {
+  let acc = 0n;
+  for (let i = 0; i < 6; i++) {
+    acc = (acc << 8n) | BigInt(bytes[i] ?? 0);
+  }
+  return acc % mod;
+}
+
+function buildSyntheticPhone(
+  digest: Uint8Array,
+  maxLength: number | null,
+  isUnique: boolean,
+): string {
+  if (isUnique) {
+    // 10^10 space under fictional +19 prefix avoids birthday collisions on UNIQUE phone columns.
+    const digits = uint40Mod(digest, 10_000_000_000n).toString().padStart(10, '0');
+    return clampLength(`+19${digits}`, maxLength);
+  }
   // Unassigned fictional +1999 prefix (avoids colliding with real subscriber lines).
   const digits = String(uint32At(digest, 0) % 10_000_000).padStart(7, '0');
   return clampLength(`+1999${digits}`, maxLength);
+}
+
+function appendUniqueNameSuffix(
+  base: string,
+  digest: Uint8Array,
+  isUnique: boolean,
+  maxLength: number | null,
+): string {
+  if (!isUnique) return clampLength(base, maxLength);
+  const suffix = bytesToHex(digest, 2, 3);
+  const full = `${base} ${suffix}`;
+  if (maxLength === null || full.length <= maxLength) return full;
+  const tail = ` ${suffix}`;
+  if (maxLength > tail.length) {
+    return `${base.slice(0, maxLength - tail.length)}${tail}`;
+  }
+  return clampLength(suffix, maxLength);
 }
 
 function buildSyntheticCard(digest: Uint8Array, maxLength: number | null): string {
@@ -227,14 +313,24 @@ function createTransformerRegistry(
       id: 'first_name',
       transform: (input, ctx) => {
         const d = digestFor(input, ctx, getSubkey(ctx.domainKey));
-        return clampLength(FIRST_NAMES_V1[(d[0] ?? 0) & 0x7f] ?? 'Alex', ctx.maxLength);
+        return appendUniqueNameSuffix(
+          FIRST_NAMES_V1[(d[0] ?? 0) & 0x7f] ?? 'Alex',
+          d,
+          ctx.isUnique ?? false,
+          ctx.maxLength,
+        );
       },
     },
     last_name: {
       id: 'last_name',
       transform: (input, ctx) => {
         const d = digestFor(input, ctx, getSubkey(ctx.domainKey));
-        return clampLength(LAST_NAMES_V1[(d[0] ?? 0) & 0x7f] ?? 'Smith', ctx.maxLength);
+        return appendUniqueNameSuffix(
+          LAST_NAMES_V1[(d[0] ?? 0) & 0x7f] ?? 'Smith',
+          d,
+          ctx.isUnique ?? false,
+          ctx.maxLength,
+        );
       },
     },
     full_name: {
@@ -243,13 +339,17 @@ function createTransformerRegistry(
         const d = digestFor(input, ctx, getSubkey(ctx.domainKey));
         const first = FIRST_NAMES_V1[(d[0] ?? 0) & 0x7f] ?? 'Alex';
         const last = LAST_NAMES_V1[(d[1] ?? 0) & 0x7f] ?? 'Smith';
-        return clampLength(`${first} ${last}`, ctx.maxLength);
+        return appendUniqueNameSuffix(`${first} ${last}`, d, ctx.isUnique ?? false, ctx.maxLength);
       },
     },
     phone: {
       id: 'phone',
       transform: (input, ctx) =>
-        buildSyntheticPhone(digestFor(input, ctx, getSubkey(ctx.domainKey)), ctx.maxLength),
+        buildSyntheticPhone(
+          digestFor(input, ctx, getSubkey(ctx.domainKey)),
+          ctx.maxLength,
+          ctx.isUnique ?? false,
+        ),
     },
     street_address: {
       id: 'street_address',
@@ -278,7 +378,14 @@ function createTransformerRegistry(
     ip_address: {
       id: 'ip_address',
       transform: (input, ctx) =>
-        clampLength(buildTestNetIp(digestFor(input, ctx, getSubkey(ctx.domainKey))), ctx.maxLength),
+        clampLength(
+          buildTestNetIp(
+            digestFor(input, ctx, getSubkey(ctx.domainKey)),
+            ctx.isUnique ?? false,
+            ctx.maxLength,
+          ),
+          ctx.maxLength,
+        ),
     },
     uuid: {
       id: 'uuid',
@@ -300,6 +407,9 @@ function createTransformerRegistry(
         if (typeof input === 'string') {
           return clampLength(shiftDateString(input, d), ctx.maxLength);
         }
+        if (typeof input === 'number' && Number.isFinite(input)) {
+          return shiftEpochNumber(input, d);
+        }
         return input;
       },
     },
@@ -310,7 +420,22 @@ function createTransformerRegistry(
     },
     redact: {
       id: 'redact',
-      transform: (_input, ctx) => clampLength('[REDACTED]', ctx.maxLength),
+      transform: (input, ctx) => {
+        if (ctx.isUnique) {
+          const d = digestFor(input, ctx, getSubkey(ctx.domainKey));
+          const token = bytesToHex(d, 0, 5);
+          const full = `[REDACTED-${token}]`;
+          if (ctx.maxLength !== null && ctx.maxLength > 0 && full.length > ctx.maxLength) {
+            return token.slice(0, ctx.maxLength);
+          }
+          return full;
+        }
+        return clampLength('[REDACTED]', ctx.maxLength);
+      },
+    },
+    constant: {
+      id: 'constant',
+      transform: (_input, ctx) => clampLength(ctx.constantValue ?? '[REDACTED]', ctx.maxLength),
     },
     nullify: {
       id: 'nullify',
@@ -343,6 +468,8 @@ interface ResolvedColumnPlan {
   readonly domainKey: DomainKey;
   readonly transformerId: PiiTransformerId;
   readonly maxLength: number | null;
+  readonly isUnique: boolean;
+  readonly constantValue?: string;
 }
 
 export interface CreatePseudonymizerOptions {
@@ -395,16 +522,47 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
     }
   }
 
-  // Gather column maxLength metadata once for O(1) lookup.
+  // Gather column maxLength and uniqueness metadata once for O(1) lookup.
   const maxLengthByKey = new Map<DomainKey, number | null>();
+  const isUniqueByKey = new Map<DomainKey, boolean>();
   for (const table of options.tablesById.values()) {
-    for (const col of table.columns) {
-      maxLengthByKey.set(makeDomainKey(table.id, col.name), col.maxLength);
+    const singleUniqueCols = new Set<string>();
+    for (const uc of table.uniqueConstraints) {
+      if (uc.columns.length === 1 && uc.columns[0] !== undefined) {
+        singleUniqueCols.add(uc.columns[0]);
+      }
     }
+    for (const col of table.columns) {
+      const key = makeDomainKey(table.id, col.name);
+      maxLengthByKey.set(key, col.maxLength);
+      isUniqueByKey.set(key, col.isUnique || col.isPrimaryKey || singleUniqueCols.has(col.name));
+    }
+  }
+
+  // Compute min(maxLength) and unioned uniqueness across each DSU FK equivalence class so
+  // FK-linked columns with differing VARCHAR lengths always produce identical outputs.
+  const classMinMaxLength = new Map<DomainKey, number | null>();
+  const classIsUnique = new Map<DomainKey, boolean>();
+  for (const [canonical, members] of canonicalToMembers.entries()) {
+    let minLen: number | null = null;
+    let anyUnique = false;
+    for (const member of members) {
+      const len = maxLengthByKey.get(member) ?? null;
+      if (len !== null && len > 0) {
+        minLen = minLen === null ? len : Math.min(minLen, len);
+      }
+      if (isUniqueByKey.get(member) === true) {
+        anyUnique = true;
+      }
+    }
+    classMinMaxLength.set(canonical, minLen);
+    classIsUnique.set(canonical, anyUnique);
   }
 
   const chosenByKey = new Map<DomainKey, PiiTransformerId>();
   const explicitByKey = new Map<DomainKey, PiiTransformerId>();
+  const constantValueByKey = new Map<DomainKey, string>();
+  const warnings: string[] = [];
 
   if (autoAnonymize) {
     for (const finding of options.detectedFindings) {
@@ -420,18 +578,36 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
 
   for (const rule of options.explicitRules) {
     const tableId = resolveRuleTableId(rule.table, options.tablesById, options.defaultSchema);
-    if (tableId === undefined) continue;
+    if (tableId === undefined) {
+      warnings.push(
+        `Explicit PII rule references unknown table "${rule.table}" (skipped — check for schema drift).`,
+      );
+      continue;
+    }
+    const tableMeta = options.tablesById.get(tableId);
+    const colExists = tableMeta?.columns.some((c) => c.name === rule.column) ?? false;
+    if (!colExists) {
+      warnings.push(
+        `Explicit PII rule references unknown column "${tableId}.${rule.column}" (skipped — check for schema drift).`,
+      );
+      continue;
+    }
     const key = makeDomainKey(tableId, asColumnName(rule.column));
     explicitByKey.set(key, rule.transformer);
     chosenByKey.set(key, rule.transformer);
+    if (rule.transformer === 'constant' && rule.value !== undefined) {
+      constantValueByKey.set(key, rule.value);
+    }
     const canonical = memberToCanonical.get(key);
     if (canonical !== undefined) {
       chosenByKey.set(canonical, rule.transformer);
+      if (rule.transformer === 'constant' && rule.value !== undefined) {
+        constantValueByKey.set(canonical, rule.value);
+      }
     }
   }
 
   // Propagate canonical class transformer to all non-overridden linked columns, and warn on conflicts.
-  const warnings: string[] = [];
   for (const [canonical, members] of canonicalToMembers.entries()) {
     const classTransformer = chosenByKey.get(canonical);
     if (classTransformer === undefined) continue;
@@ -481,10 +657,18 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
       tablePlans = new Map();
       planByTable.set(tableId, tablePlans);
     }
+    const maxLength = classMinMaxLength.has(domainKey)
+      ? (classMinMaxLength.get(domainKey) ?? null)
+      : (maxLengthByKey.get(key) ?? null);
+    const isUnique = classIsUnique.get(domainKey) ?? isUniqueByKey.get(key) ?? false;
+    const constantValue = constantValueByKey.get(key) ?? constantValueByKey.get(domainKey);
+
     tablePlans.set(colName, {
       domainKey,
       transformerId,
-      maxLength: maxLengthByKey.get(key) ?? null,
+      maxLength,
+      isUnique,
+      ...(constantValue !== undefined ? { constantValue } : {}),
     });
     anonymizedColumns.push(key);
   }
@@ -501,6 +685,8 @@ export function createPseudonymizer(options: CreatePseudonymizerOptions): Pseudo
       table,
       column,
       maxLength: plan.maxLength,
+      isUnique: plan.isUnique,
+      ...(plan.constantValue !== undefined ? { constantValue: plan.constantValue } : {}),
       hmacSha256: options.hmacSha256,
     });
   }

@@ -16,6 +16,9 @@ export function serializeCellForJson(value: CellValue): unknown {
   if (value instanceof Uint8Array) {
     return { graftType: 'bytes', base64: Buffer.from(value).toString('base64') };
   }
+  if ('pgArray' in value) {
+    return { graftType: 'pg_array', value: value.pgArray };
+  }
   return { graftType: 'json', value: value.json };
 }
 
@@ -34,6 +37,10 @@ export function deserializeCellFromJson(raw: unknown): CellValue {
     if (tag === 'bytes') {
       const base64 = entries.get('base64');
       if (typeof base64 === 'string') return new Uint8Array(Buffer.from(base64, 'base64'));
+    }
+    if (tag === 'pg_array') {
+      const value = entries.get('value');
+      if (Array.isArray(value)) return { pgArray: value };
     }
     if (tag === 'json') {
       return { json: entries.get('value') };

@@ -134,7 +134,7 @@ describe('SQLite full round-trip pull pipeline', () => {
     const runExport = async (outputPath: string) => {
       const source = new SqliteSourceAdapter(sourcePath);
       try {
-        const ddlRes = source.readSourceDdl();
+        const ddlRes = await source.readSourceDdl();
         expect(ddlRes.ok).toBe(true);
         if (!ddlRes.ok) throw new Error(ddlRes.error.message);
         const sink = new SqlDumpSink({ outputPath, ddlStatements: ddlRes.value });
@@ -233,7 +233,7 @@ describe('SQLite full round-trip pull pipeline', () => {
       expect(manifestText).not.toContain('deterministic-secret-2026');
       expect(manifestText).toContain('"sha256"');
 
-      const ddlRes = source.readSourceDdl();
+      const ddlRes = await source.readSourceDdl();
       if (!ddlRes.ok) throw new Error(ddlRes.error.message);
       const directRes = await executePull(
         {

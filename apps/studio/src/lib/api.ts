@@ -77,13 +77,31 @@ async function parseErrorResponse(res: Response): Promise<StudioApiError> {
   }
 }
 
+export async function establishCookieSession(): Promise<boolean> {
+  if (IS_DEMO_MODE) return true;
+  const token = bootstrapSessionToken();
+  if (token === null) {
+    return false;
+  }
+  try {
+    const res = await fetch('/api/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-GraftDB-Token': token },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchSchema(refresh = false): Promise<StudioSchemaResponse> {
   if (IS_DEMO_MODE) {
     const { demoFetchSchema } = await import('./demo-client');
     return demoFetchSchema(demoDialect);
   }
   const url = refresh ? '/api/schema?refresh=1' : '/api/schema';
-  const res = await fetch(url, { headers: authHeaders() });
+  const res = await fetch(url, { headers: authHeaders(), credentials: 'same-origin' });
   if (!res.ok) {
     throw await parseErrorResponse(res);
   }
@@ -97,6 +115,7 @@ export async function fetchPreview(req: StudioPreviewRequest): Promise<StudioPre
   }
   const res = await fetch('/api/preview', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(req),
   });
@@ -116,6 +135,7 @@ export async function saveConfig(config: GraftConfig): Promise<StudioSaveConfigR
   }
   const res = await fetch('/api/config', {
     method: 'PUT',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ config }),
   });
@@ -133,6 +153,7 @@ export async function cancelPull(jobId: string): Promise<void> {
   }
   const res = await fetch(`/api/pull/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders(),
   });
   if (!res.ok && res.status !== 404) {
@@ -156,6 +177,7 @@ export async function streamPull(
   }
   const res = await fetch('/api/pull', {
     method: 'POST',
+    credentials: 'same-origin',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(req),
     signal,

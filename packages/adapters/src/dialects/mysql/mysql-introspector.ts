@@ -155,7 +155,10 @@ export class MysqlSchemaIntrospector implements SchemaIntrospector {
   private pool: Pool | null = null;
   private knownColumnsByTable = new Map<TableId, Map<ColumnName, NormalizedColumnType>>();
 
-  constructor(private readonly connectionUrl: string) {}
+  constructor(
+    private readonly connectionUrl: string,
+    private readonly defaultSchemas?: readonly string[],
+  ) {}
 
   private getPool(): Pool {
     if (this.pool === null) {
@@ -177,6 +180,9 @@ export class MysqlSchemaIntrospector implements SchemaIntrospector {
   ): Promise<string[]> {
     if (requested !== undefined && requested.length > 0) {
       return [...requested];
+    }
+    if (this.defaultSchemas !== undefined && this.defaultSchemas.length > 0) {
+      return [...this.defaultSchemas];
     }
     const fromUrl = parseMysqlDatabaseName(this.connectionUrl);
     if (fromUrl !== null) {

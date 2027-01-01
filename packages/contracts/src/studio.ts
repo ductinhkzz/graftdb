@@ -82,6 +82,7 @@ export const StudioStartPullRequestSchema = z.object({
   framework: z.enum(['prisma', 'drizzle', 'generic']).default('generic'),
   includeDdl: z.boolean().default(true),
   autoAnonymize: z.boolean().default(true),
+  overwrite: z.boolean().optional(),
 });
 
 export type StudioStartPullRequest = z.infer<typeof StudioStartPullRequestSchema>;

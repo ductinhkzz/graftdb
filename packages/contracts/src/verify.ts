@@ -9,6 +9,7 @@ type VerifyCheckKind =
 export interface VerifyCheckResult {
   readonly kind: VerifyCheckKind;
   readonly passed: boolean;
+  readonly skipped?: boolean;
   readonly details: string;
   readonly violations?: readonly string[];
 }

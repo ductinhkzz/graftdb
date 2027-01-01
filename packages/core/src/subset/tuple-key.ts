@@ -53,6 +53,9 @@ export function encodeTupleKey(values: readonly CellValue[]): EncodedTupleKey {
     } else if (value instanceof Uint8Array) {
       const hex = bytesToHex(value);
       out += `X${hex.length}:${hex}`;
+    } else if ('pgArray' in value) {
+      const json = JSON.stringify(value.pgArray) ?? '[]';
+      out += `A${json.length}:${json}`;
     } else {
       const json = JSON.stringify(value.json) ?? 'null';
       out += `J${json.length}:${json}`;
@@ -104,6 +107,9 @@ export function decodeTupleKey(key: EncodedTupleKey): CellValue[] {
         break;
       case 'X':
         result.push(hexToBytes(payload));
+        break;
+      case 'A':
+        result.push({ pgArray: JSON.parse(payload) as readonly unknown[] });
         break;
       case 'J':
         result.push({ json: JSON.parse(payload) });

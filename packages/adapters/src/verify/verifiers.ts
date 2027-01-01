@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, realpathSync } from 'node:fs';
 import { open, readFile, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { createPool, type Pool as MysqlPool, type PoolConnection } from 'mysql2/promise';
 import { Pool } from 'pg';
 import {
@@ -23,6 +23,7 @@ import {
 import { MysqlSchemaIntrospector } from '../dialects/mysql/mysql-introspector.js';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from '../dialects/postgres/pg-quote.js';
 import { PostgresSchemaIntrospector } from '../dialects/postgres/pg-introspector.js';
+import { loadNodeSqlite } from '../dialects/sqlite/load-sqlite.js';
 import {
   SqliteSchemaIntrospector,
   quoteSqliteIdentifier,
@@ -44,12 +45,30 @@ async function streamSha256(filePath: string): Promise<string> {
   }
 }
 
+function buildCanaryVariants(canary: string): readonly string[] {
+  const lower = canary.toLowerCase();
+  const variants = new Set<string>([lower]);
+  if (lower.includes("'")) {
+    variants.add(lower.replaceAll("'", "''"));
+    variants.add(lower.replaceAll("'", "\\'"));
+  }
+  const jsonEscaped = JSON.stringify(lower).slice(1, -1);
+  if (jsonEscaped !== lower) {
+    variants.add(jsonEscaped);
+  }
+  return [...variants];
+}
+
 async function scanFileForCanaries(
   filePath: string,
   canaries: readonly string[],
   label: string,
   signal: AbortSignalLike,
 ): Promise<string[]> {
+  const expanded = canaries.map((canary) => ({
+    canary,
+    variants: buildCanaryVariants(canary),
+  }));
   const hits: string[] = [];
   const stream = createReadStream(filePath, { encoding: 'utf8' });
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
@@ -60,9 +79,10 @@ async function scanFileForCanaries(
         throw new Error('Canary scan cancelled');
       }
       lineNo += 1;
-      for (const canary of canaries) {
-        if (line.includes(canary)) {
-          hits.push(`${label}:${lineNo} matched canary "${canary}"`);
+      const lowerLine = line.toLowerCase();
+      for (const entry of expanded) {
+        if (entry.variants.some((variant) => lowerLine.includes(variant))) {
+          hits.push(`${label}:${lineNo} matched canary "${entry.canary}"`);
         }
       }
     });
@@ -71,6 +91,78 @@ async function scanFileForCanaries(
     rl.close();
     stream.destroy();
   }
+}
+
+const ALLOWED_SQLITE_PRAGMAS = new Set([
+  'foreign_keys',
+  'foreign_key_check',
+  'table_info',
+  'index_list',
+  'index_info',
+  'foreign_key_list',
+]);
+
+/**
+ * Strips SQL comments and single-quoted string literals so static directive checks
+ * never trigger false positives on row data while still blocking ATTACH/DETACH/LOAD_EXTENSION.
+ */
+function findUnsafeSqliteDumpDirective(sql: string): string | null {
+  let cleaned = '';
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      cleaned += '\n';
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      i += 2;
+      cleaned += ' ';
+      continue;
+    }
+    if (ch === "'") {
+      i += 1;
+      while (i < sql.length) {
+        if (sql[i] === "'" && sql[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        if (sql[i] === "'") {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      cleaned += "''";
+      continue;
+    }
+    cleaned += ch;
+    i += 1;
+  }
+
+  if (/\bATTACH\b/i.test(cleaned)) return 'ATTACH DATABASE is forbidden in SQL dump replay';
+  if (/\bDETACH\b/i.test(cleaned)) return 'DETACH DATABASE is forbidden in SQL dump replay';
+  if (/\bLOAD_EXTENSION\s*\(/i.test(cleaned)) {
+    return 'load_extension() is forbidden in SQL dump replay';
+  }
+  return null;
+}
+
+function chunkItems<T>(items: readonly T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
+function readRowCountField(row: unknown, key: string): number {
+  if (typeof row !== 'object' || row === null) return 0;
+  return Number(new Map(Object.entries(row)).get(key) ?? 0);
 }
 
 function runSequential<T>(items: readonly T[], fn: (item: T) => Promise<void>): Promise<void> {
@@ -88,14 +180,26 @@ const SQLITE_DUMP_HEADER = '-- GraftDB deterministic SQL export (SQLite)';
 const MAX_IN_MEMORY_REPLAY_BYTES = 50 * 1024 * 1024;
 const HEADER_PROBE_BYTES = 64 * 1024;
 
-/** Resolves a manifest-supplied relative path and rejects traversal outside `baseDir`. */
+/** Resolves a manifest-supplied relative path and rejects traversal or symlink escapes outside `baseDir`. */
 function resolveContainedPath(baseDir: string, relPath: string): string | null {
   const root = resolve(baseDir);
   const full = resolve(root, relPath);
   if (!full.startsWith(root + sep)) {
     return null;
   }
-  return full;
+  if (!existsSync(full)) {
+    return full;
+  }
+  try {
+    const realRoot = realpathSync(root);
+    const realFull = realpathSync(full);
+    if (!realFull.startsWith(realRoot + sep)) {
+      return null;
+    }
+    return realFull;
+  } catch {
+    return null;
+  }
 }
 
 async function readFileHeader(filePath: string, maxBytes: number): Promise<string> {
@@ -126,9 +230,10 @@ export class SqliteDbVerifier implements ArtifactVerifierPort {
     return res;
   }
 
-  private open(): DatabaseSync {
+  private async open(): Promise<DatabaseSync> {
     if (this.db === null) {
-      this.db = new DatabaseSync(this.dbPath, { readOnly: true });
+      const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+      this.db = new DatabaseSyncCtor(this.dbPath, { readOnly: true });
     }
     return this.db;
   }
@@ -138,7 +243,8 @@ export class SqliteDbVerifier implements ArtifactVerifierPort {
   ): Promise<Result<VerifyCheckResult, GraftError>> {
     if (signal.aborted) return err({ code: 'CANCELLED', message: 'Verification cancelled' });
     try {
-      const violations = this.open().prepare('PRAGMA foreign_key_check').all();
+      const db = await this.open();
+      const violations = db.prepare('PRAGMA foreign_key_check').all();
       const passed = violations.length === 0;
       return ok({
         kind: 'referential-integrity',
@@ -163,7 +269,7 @@ export class SqliteDbVerifier implements ArtifactVerifierPort {
     if (!schemaRes.ok) return err(schemaRes.error);
 
     try {
-      const db = this.open();
+      const db = await this.open();
       const violations: string[] = [];
       for (const table of schemaRes.value.tables) {
         for (const uq of table.uniqueConstraints) {
@@ -211,23 +317,30 @@ export class SqliteDbVerifier implements ArtifactVerifierPort {
     if (!schemaRes.ok) return err(schemaRes.error);
 
     try {
-      const db = this.open();
+      const db = await this.open();
       const violations: string[] = [];
       for (const table of schemaRes.value.tables) {
-        const textCols = table.columns.filter(
-          (c) => c.normalizedType === 'string' || c.normalizedType === 'json',
+        const scannableCols = table.columns.filter((c) => c.normalizedType !== 'binary');
+        if (scannableCols.length === 0 || canaries.length === 0) continue;
+        const pairs = scannableCols.flatMap((col) =>
+          canaries.map((canary) => ({ col: col.name, canary })),
         );
-        for (const col of textCols) {
-          for (const canary of canaries) {
-            // Use literal instr() instead of LIKE so `%` and `_` in canaries never act as wildcards.
-            const sql = `SELECT COUNT(*) AS cnt FROM ${quoteSqliteIdentifier(table.name)} WHERE instr(CAST(${quoteSqliteIdentifier(col.name)} AS TEXT), ?) > 0`;
-            const row = db.prepare(sql).get(canary);
-            const cnt =
-              typeof row === 'object' && row !== null
-                ? Number(new Map(Object.entries(row)).get('cnt') ?? 0)
-                : 0;
+        for (const batch of chunkItems(pairs, 400)) {
+          const params: string[] = [];
+          const selectExprs = batch.map((pair, idx) => {
+            params.push(pair.canary.toLowerCase());
+            return `SUM(CASE WHEN instr(lower(CAST(${quoteSqliteIdentifier(pair.col)} AS TEXT)), ?) > 0 THEN 1 ELSE 0 END) AS c_${idx}`;
+          });
+          const sql = `SELECT ${selectExprs.join(', ')} FROM ${quoteSqliteIdentifier(table.name)}`;
+          const row = db.prepare(sql).get(...params);
+          for (let idx = 0; idx < batch.length; idx += 1) {
+            const pair = batch[idx];
+            if (pair === undefined) continue;
+            const cnt = readRowCountField(row, `c_${idx}`);
             if (cnt > 0) {
-              violations.push(`${table.id}.${col.name}: ${cnt} row(s) contain canary "${canary}"`);
+              violations.push(
+                `${table.id}.${pair.col}: ${cnt} row(s) contain canary "${pair.canary}"`,
+              );
             }
           }
         }
@@ -393,24 +506,37 @@ export class PostgresDbVerifier implements ArtifactVerifierPort {
 
     try {
       const pool = this.getPool();
-      const checks = schemaRes.value.tables.flatMap((t) =>
-        t.columns
-          .filter((c) => c.normalizedType === 'string' || c.normalizedType === 'json')
-          .flatMap((col) => canaries.map((canary) => ({ table: t.id, col: col.name, canary }))),
-      );
       const violations: string[] = [];
 
-      await runSequential(checks, async ({ table, col, canary }) => {
+      await runSequential(schemaRes.value.tables, async (table) => {
         if (signal.aborted) throw new Error('Cancelled');
-        // Use literal strpos() instead of LIKE so `%` and `_` in canaries never act as wildcards.
-        const res = await pool.query(
-          `SELECT COUNT(*)::int AS cnt FROM ${quotePgTable(table)} WHERE strpos(${quotePgIdentifier(col)}::text, $1) > 0`,
-          [canary],
+        const scannableCols = table.columns.filter((c) => c.normalizedType !== 'binary');
+        if (scannableCols.length === 0 || canaries.length === 0) return;
+        const pairs = scannableCols.flatMap((col) =>
+          canaries.map((canary) => ({ col: col.name, canary })),
         );
-        const cnt = Number(new Map(Object.entries(res.rows[0] ?? {})).get('cnt') ?? 0);
-        if (cnt > 0) {
-          violations.push(`${table}.${col}: ${cnt} row(s) contain canary "${canary}"`);
-        }
+        await runSequential(chunkItems(pairs, 400), async (batch) => {
+          const params: string[] = [];
+          const selectExprs = batch.map((pair, idx) => {
+            params.push(pair.canary.toLowerCase());
+            return `SUM(CASE WHEN strpos(lower(${quotePgIdentifier(pair.col)}::text), $${idx + 1}) > 0 THEN 1 ELSE 0 END)::int AS c_${idx}`;
+          });
+          const res = await pool.query(
+            `SELECT ${selectExprs.join(', ')} FROM ${quotePgTable(table.id)}`,
+            params,
+          );
+          const row = res.rows[0];
+          for (let idx = 0; idx < batch.length; idx += 1) {
+            const pair = batch[idx];
+            if (pair === undefined) continue;
+            const cnt = readRowCountField(row, `c_${idx}`);
+            if (cnt > 0) {
+              violations.push(
+                `${table.id}.${pair.col}: ${cnt} row(s) contain canary "${pair.canary}"`,
+              );
+            }
+          }
+        });
       });
 
       const passed = violations.length === 0;
@@ -607,25 +733,38 @@ export class MysqlDbVerifier implements ArtifactVerifierPort {
     if (!schemaRes.ok) return err(schemaRes.error);
 
     try {
-      const checks = schemaRes.value.tables.flatMap((t) =>
-        t.columns
-          .filter((c) => c.normalizedType === 'string' || c.normalizedType === 'json')
-          .flatMap((col) => canaries.map((canary) => ({ table: t.id, col: col.name, canary }))),
-      );
       const violations: string[] = [];
 
       await this.withReadOnlyConnection(async (conn) => {
-        await runSequential(checks, async ({ table, col, canary }) => {
+        await runSequential(schemaRes.value.tables, async (table) => {
           if (signal.aborted) throw new Error('Cancelled');
-          // Use literal LOCATE() instead of LIKE so `%` and `_` in canaries never act as wildcards.
-          const [rows] = await conn.query(
-            `SELECT COUNT(*) AS cnt FROM ${quoteMysqlTable(table)} WHERE LOCATE(?, CAST(${quoteMysqlIdentifier(col)} AS CHAR)) > 0`,
-            [canary],
+          const scannableCols = table.columns.filter((c) => c.normalizedType !== 'binary');
+          if (scannableCols.length === 0 || canaries.length === 0) return;
+          const pairs = scannableCols.flatMap((col) =>
+            canaries.map((canary) => ({ col: col.name, canary })),
           );
-          const cnt = readMysqlCount(rows);
-          if (cnt > 0) {
-            violations.push(`${table}.${col}: ${cnt} row(s) contain canary "${canary}"`);
-          }
+          await runSequential(chunkItems(pairs, 400), async (batch) => {
+            const params: string[] = [];
+            const selectExprs = batch.map((pair, idx) => {
+              params.push(pair.canary.toLowerCase());
+              return `SUM(CASE WHEN LOCATE(?, LOWER(CAST(${quoteMysqlIdentifier(pair.col)} AS CHAR))) > 0 THEN 1 ELSE 0 END) AS c_${idx}`;
+            });
+            const [rows] = await conn.query(
+              `SELECT ${selectExprs.join(', ')} FROM ${quoteMysqlTable(table.id)}`,
+              params,
+            );
+            const first = Array.isArray(rows) ? rows[0] : undefined;
+            for (let idx = 0; idx < batch.length; idx += 1) {
+              const pair = batch[idx];
+              if (pair === undefined) continue;
+              const cnt = readRowCountField(first, `c_${idx}`);
+              if (cnt > 0) {
+                violations.push(
+                  `${table.id}.${pair.col}: ${cnt} row(s) contain canary "${pair.canary}"`,
+                );
+              }
+            }
+          });
         });
       });
 
@@ -724,7 +863,7 @@ export class JsonlArtifactVerifier implements ArtifactVerifierPort {
       kind: 'referential-integrity',
       passed,
       details: passed
-        ? `Verified manifest.json SHA-256 integrity across ${entries.length} file(s)`
+        ? `Verified manifest.json SHA-256 integrity across ${entries.length} file(s) (FK replay requires a live DB or SQLite artifact)`
         : `${violations.length} file integrity violation(s) detected`,
       ...(passed ? {} : { violations }),
     });
@@ -796,12 +935,40 @@ export class SqlDumpVerifier implements ArtifactVerifierPort {
         return ok({
           kind: 'referential-integrity',
           passed: true,
+          skipped: true,
           details: `Skipped in-memory SQLite replay (${fileInfo.size} bytes exceeds ${MAX_IN_MEMORY_REPLAY_BYTES}-byte cap); verify against a target SQLite DB directly.`,
         });
       }
       const content = await readFile(this.sqlFilePath, 'utf8');
-      const memDb = new DatabaseSync(':memory:');
+      const unsafeReason = findUnsafeSqliteDumpDirective(content);
+      if (unsafeReason !== null) {
+        return ok({
+          kind: 'referential-integrity',
+          passed: false,
+          details: `SQLite dump replay blocked for safety: ${unsafeReason}`,
+          violations: [unsafeReason],
+        });
+      }
+      const { DatabaseSync: DatabaseSyncCtor } = await loadNodeSqlite();
+      const memDb = new DatabaseSyncCtor(':memory:');
       try {
+        if (typeof memDb.enableDefensive === 'function') {
+          memDb.enableDefensive(true);
+        }
+        if (typeof memDb.setAuthorizer === 'function') {
+          // SQLite authorizer action codes: 19=PRAGMA, 24=ATTACH, 25=DETACH; result 0=OK, 1=DENY.
+          memDb.setAuthorizer((actionCode, arg1) => {
+            if (actionCode === 24 || actionCode === 25) return 1;
+            if (
+              actionCode === 19 &&
+              arg1 !== null &&
+              !ALLOWED_SQLITE_PRAGMAS.has(arg1.toLowerCase())
+            ) {
+              return 1;
+            }
+            return 0;
+          });
+        }
         memDb.exec(content);
         const violations = memDb.prepare('PRAGMA foreign_key_check').all();
         const passed = violations.length === 0;
@@ -827,8 +994,9 @@ export class SqlDumpVerifier implements ArtifactVerifierPort {
     return ok({
       kind: 'referential-integrity',
       passed: true,
+      skipped: true,
       details:
-        'SQL file readable (replay verification requires SQLite dump with DDL or live target DB)',
+        'Skipped RI replay (requires SQLite dump with DDL or live target DB; PostgreSQL/MySQL SQL dumps cannot be replayed in-memory)',
     });
   }
 

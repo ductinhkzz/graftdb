@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -8,6 +8,7 @@ import {
   type ExportFormat,
   type GraftConfig,
   type SeedFramework,
+  type TableId,
   type TargetRule,
 } from '@ghost-alpha/graftdb-contracts';
 import { executePull, type ExportSink, type SourceDialectAdapter } from '@ghost-alpha/graftdb-core';
@@ -31,6 +32,8 @@ import {
   type SerialColumnRef,
 } from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
+import { loadEnvWithDotenv } from '../env-loader.js';
+import { formatGraftError } from '../format-error.js';
 import { formatPullSummary } from '../format-pull.js';
 
 function parseFormat(raw: string): ExportFormat | null {
@@ -123,6 +126,9 @@ export async function runPullCommand(
         config: { type: 'string' };
         target: { type: 'string'; multiple: true };
         'secret-env': { type: 'string'; default: 'GRAFTDB_SECRET' };
+        'ephemeral-secret': { type: 'boolean'; default: false };
+        'env-file': { type: 'string' };
+        'no-env-file': { type: 'boolean'; default: false };
         'include-ddl': { type: 'boolean'; default: false };
         'no-auto-pii': { type: 'boolean'; default: false };
         'allow-remote-target': { type: 'boolean'; default: false };
@@ -147,6 +153,9 @@ export async function runPullCommand(
         config: { type: 'string' },
         target: { type: 'string', multiple: true },
         'secret-env': { type: 'string', default: 'GRAFTDB_SECRET' },
+        'ephemeral-secret': { type: 'boolean', default: false },
+        'env-file': { type: 'string' },
+        'no-env-file': { type: 'boolean', default: false },
         'include-ddl': { type: 'boolean', default: false },
         'no-auto-pii': { type: 'boolean', default: false },
         'allow-remote-target': { type: 'boolean', default: false },
@@ -158,6 +167,11 @@ export async function runPullCommand(
     io.stderr(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
     return 2;
   }
+
+  const effectiveEnv = loadEnvWithDotenv(env, {
+    ...(parsed.values['env-file'] !== undefined ? { envFile: parsed.values['env-file'] } : {}),
+    noEnvFile: parsed.values['no-env-file'],
+  });
 
   const format = parseFormat(parsed.values.format);
   if (format === null) {
@@ -177,7 +191,7 @@ export async function runPullCommand(
 
   let dbInput = parsed.values.db;
   if (parsed.values['db-env'] !== undefined) {
-    const val = env[parsed.values['db-env']];
+    const val = effectiveEnv[parsed.values['db-env']];
     if (val === undefined || val.trim().length === 0) {
       io.stderr(`Error: environment variable "${parsed.values['db-env']}" is missing or empty.\n`);
       return 2;
@@ -189,12 +203,12 @@ export async function runPullCommand(
   if (parsed.values.config !== undefined) {
     const loaded = await loadGraftConfigFile(resolve(parsed.values.config));
     if (!loaded.ok) {
-      io.stderr(`Error [${loaded.error.code}]: ${loaded.error.message}\n`);
+      io.stderr(formatGraftError(loaded.error));
       return 2;
     }
     config = loaded.value;
     if (dbInput === undefined) {
-      dbInput = env[config.sourceEnv];
+      dbInput = effectiveEnv[config.sourceEnv];
     }
   } else {
     const targetSpecs = parsed.values.target ?? [];
@@ -231,7 +245,7 @@ export async function runPullCommand(
       targets,
     });
     if (!built.ok) {
-      io.stderr(`Error [${built.error.code}]: ${built.error.message}\n`);
+      io.stderr(formatGraftError(built.error));
       return 2;
     }
     config = built.value;
@@ -244,10 +258,23 @@ export async function runPullCommand(
     return 2;
   }
 
-  const secretValue = env[config.secretEnv];
-  if (secretValue === undefined || secretValue.trim().length === 0) {
+  const secretValue = effectiveEnv[config.secretEnv];
+  const needsPiiSecret =
+    !parsed.values['no-auto-pii'] || (config.pii !== undefined && config.pii.length > 0);
+  let secretBytes: Uint8Array;
+  if (secretValue !== undefined && secretValue.trim().length > 0) {
+    secretBytes = Buffer.from(secretValue, 'utf8');
+  } else if (parsed.values['ephemeral-secret']) {
+    secretBytes = randomBytes(32);
     io.stderr(
-      `Error: pseudonymization secret environment variable "${config.secretEnv}" is missing or empty. Export it before running pull.\n`,
+      `Notice: using ephemeral secret; output will not be deterministic across runs. Export ${config.secretEnv} for deterministic pulls.\n`,
+    );
+  } else if (!needsPiiSecret) {
+    secretBytes = randomBytes(32);
+  } else {
+    io.stderr(
+      `Error: pseudonymization secret environment variable "${config.secretEnv}" is missing or empty.\n` +
+        `Hint: export ${config.secretEnv}=$(openssl rand -hex 32)  (or pass --ephemeral-secret for non-deterministic local debugging).\n`,
     );
     return 2;
   }
@@ -270,7 +297,7 @@ export async function runPullCommand(
 
   if (format === 'direct-postgres') {
     const targetEnvName = parsed.values['target-env'] ?? config.targetEnv ?? 'GRAFTDB_TARGET_URL';
-    pgTargetUrl = env[targetEnvName];
+    pgTargetUrl = effectiveEnv[targetEnvName];
     if (pgTargetUrl === undefined || pgTargetUrl.trim().length === 0) {
       io.stderr(`Error: target PostgreSQL env var "${targetEnvName}" is missing or empty.\n`);
       return 2;
@@ -281,13 +308,13 @@ export async function runPullCommand(
       parsed.values['allow-remote-target'],
     );
     if (!safety.ok) {
-      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+      io.stderr(formatGraftError(safety.error));
       return 2;
     }
     outPath = targetEnvName;
   } else if (format === 'direct-mysql') {
     const targetEnvName = parsed.values['target-env'] ?? config.targetEnv ?? 'GRAFTDB_TARGET_URL';
-    mysqlTargetUrl = env[targetEnvName];
+    mysqlTargetUrl = effectiveEnv[targetEnvName];
     if (mysqlTargetUrl === undefined || mysqlTargetUrl.trim().length === 0) {
       io.stderr(`Error: target MySQL env var "${targetEnvName}" is missing or empty.\n`);
       return 2;
@@ -298,7 +325,7 @@ export async function runPullCommand(
       parsed.values['allow-remote-target'],
     );
     if (!safety.ok) {
-      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+      io.stderr(formatGraftError(safety.error));
       return 2;
     }
     outPath = targetEnvName;
@@ -329,11 +356,13 @@ export async function runPullCommand(
   const schemas =
     parsed.values.schema !== undefined && parsed.values.schema.length > 0
       ? parsed.values.schema
-      : sourceDialect === 'postgres'
-        ? ['public']
-        : mysqlDefaultDb !== null
-          ? [mysqlDefaultDb]
-          : undefined;
+      : config.schemas !== undefined && config.schemas.length > 0
+        ? config.schemas
+        : sourceDialect === 'postgres'
+          ? ['public']
+          : mysqlDefaultDb !== null
+            ? [mysqlDefaultDb]
+            : undefined;
 
   const sqliteSource = sourceDialect === 'sqlite' ? new SqliteSourceAdapter(sourcePath) : null;
   const pgSource =
@@ -347,22 +376,38 @@ export async function runPullCommand(
   try {
     let ddlStatements: readonly string[] | undefined;
     if (sqliteSource !== null && (parsed.values['include-ddl'] || format === 'direct-sqlite')) {
-      const ddlRes = sqliteSource.readSourceDdl();
+      const ddlRes = await sqliteSource.readSourceDdl();
       if (!ddlRes.ok) {
-        io.stderr(`Error [${ddlRes.error.code}]: ${ddlRes.error.message}\n`);
+        io.stderr(formatGraftError(ddlRes.error));
         return 1;
       }
       ddlStatements = ddlRes.value;
     }
 
     let serialColumns: readonly SerialColumnRef[] | undefined;
+    let overridingSystemValueTables: ReadonlySet<TableId> | undefined;
     if (pgSource !== null && (format === 'sql' || format === 'direct-postgres')) {
       const serialRes = await pgSource.readSerialColumns(signal);
       if (!serialRes.ok) {
-        io.stderr(`Error [${serialRes.error.code}]: ${serialRes.error.message}\n`);
+        io.stderr(formatGraftError(serialRes.error));
         return 1;
       }
       serialColumns = serialRes.value;
+      const schemaRes = await pgSource.introspector.introspect(
+        schemas !== undefined ? { includeSchemas: schemas } : {},
+        signal,
+      );
+      if (schemaRes.ok) {
+        const alwaysTables = new Set<TableId>();
+        for (const table of schemaRes.value.tables) {
+          if (table.columns.some((c) => c.isGeneratedAlwaysIdentity === true)) {
+            alwaysTables.add(table.id);
+          }
+        }
+        if (alwaysTables.size > 0) {
+          overridingSystemValueTables = alwaysTables;
+        }
+      }
     }
 
     let sink: ExportSink;
@@ -373,6 +418,7 @@ export async function runPullCommand(
           dialect: sourceDialect,
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
           ...(serialColumns !== undefined ? { serialColumns } : {}),
+          ...(overridingSystemValueTables !== undefined ? { overridingSystemValueTables } : {}),
         });
         break;
       case 'jsonl':
@@ -398,6 +444,7 @@ export async function runPullCommand(
           targetUrl: pgTargetUrl,
           allowRemoteTarget: parsed.values['allow-remote-target'],
           ...(serialColumns !== undefined ? { serialColumns } : {}),
+          ...(overridingSystemValueTables !== undefined ? { overridingSystemValueTables } : {}),
         });
         break;
       case 'direct-mysql':
@@ -423,14 +470,15 @@ export async function runPullCommand(
       {
         config,
         format,
-        secretBytes: Buffer.from(secretValue, 'utf8'),
+        secretBytes,
+        ...(schemas !== undefined ? { includeSchemas: schemas } : {}),
         autoAnonymizeDetected: !parsed.values['no-auto-pii'],
       },
       signal,
     );
 
     if (!result.ok) {
-      io.stderr(`Error [${result.error.code}]: ${result.error.message}\n`);
+      io.stderr(formatGraftError(result.error));
       return 1;
     }
 

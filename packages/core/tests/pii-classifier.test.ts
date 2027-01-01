@@ -104,4 +104,45 @@ describe('PII classifier', () => {
     expect(byCol.get(asColumnName('client_ip'))?.category).toBe('ip_address');
     expect(byCol.has(asColumnName('notes'))).toBe(false);
   });
+
+  it('guards timestamp/integer/status columns and still detects person names on join tables', () => {
+    const schema: RawSchemaMetadata = {
+      dialect: 'postgres',
+      capabilities: {
+        kind: 'postgres',
+        supportsDeferrableConstraints: true,
+        supportsWindowFunctions: true,
+        supportsSerialSequences: true,
+        maxBindParameters: 65_535,
+      },
+      tables: [
+        table('users', [
+          col('id', 'integer', true),
+          col('email', 'string'),
+          col('email_verified_at', 'datetime'),
+          col('password_updated_at', 'unknown'),
+          col('email_count', 'integer'),
+          col('ip_version', 'integer'),
+          col('email_status', 'string'),
+          col('date_of_birth', 'date'),
+        ]),
+        table('org_members', [col('id', 'integer', true), col('full_name', 'string')]),
+        table('company_employees', [col('id', 'integer', true), col('name', 'string')]),
+      ],
+    };
+
+    const findings = classifySchemaPii(schema);
+    const keyMap = new Map(findings.map((f) => [`${f.table}.${f.column}`, f.category]));
+
+    expect(keyMap.get('main.users.email')).toBe('email');
+    expect(keyMap.get('main.users.date_of_birth')).toBe('date_of_birth');
+    expect(keyMap.get('main.org_members.full_name')).toBe('full_name');
+    expect(keyMap.get('main.company_employees.name')).toBe('full_name');
+
+    expect(keyMap.has('main.users.email_verified_at')).toBe(false);
+    expect(keyMap.has('main.users.password_updated_at')).toBe(false);
+    expect(keyMap.has('main.users.email_count')).toBe(false);
+    expect(keyMap.has('main.users.ip_version')).toBe(false);
+    expect(keyMap.has('main.users.email_status')).toBe(false);
+  });
 });

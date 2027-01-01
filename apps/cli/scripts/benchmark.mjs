@@ -290,7 +290,7 @@ async function runSqlitePull(dbPath, outPath, targetLimit, verifyDump = false) {
   };
 
   try {
-    const ddlRes = source.readSourceDdl();
+    const ddlRes = await source.readSourceDdl();
     const sink = new SqlDumpSink({
       outputPath: outPath,
       dialect: 'sqlite',

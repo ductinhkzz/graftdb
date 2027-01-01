@@ -147,7 +147,7 @@ describe('SeedScriptSink and artifact verifiers', () => {
 
     const source = new SqliteSourceAdapter(sourcePath);
     try {
-      const ddl = source.readSourceDdl();
+      const ddl = await source.readSourceDdl();
       if (!ddl.ok) throw new Error(ddl.error.message);
       const pullRes = await executePull(
         {

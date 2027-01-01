@@ -26,6 +26,7 @@ import {
 import { compilePgFilter } from './pg-filter-compiler.js';
 import { PG_CAPABILITIES, PostgresSchemaIntrospector, pgValueToCell } from './pg-introspector.js';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from './pg-quote.js';
+import { PG_DETERMINISTIC_TYPES } from './pg-types.js';
 
 export interface SerialColumnRef {
   readonly table: TableId;
@@ -43,7 +44,10 @@ function toPgParam(value: CellValue): unknown {
   if (value === null) return null;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Uint8Array) return Buffer.from(value);
-  if (typeof value === 'object') return JSON.stringify(value.json);
+  if (typeof value === 'object') {
+    if ('pgArray' in value) return value.pgArray;
+    return JSON.stringify(value.json);
+  }
   return value;
 }
 
@@ -426,7 +430,7 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
     private readonly connectionUrl: string,
     private readonly includeSchemas: readonly string[] = ['public'],
   ) {
-    this.introspector = new PostgresSchemaIntrospector(connectionUrl);
+    this.introspector = new PostgresSchemaIntrospector(connectionUrl, includeSchemas);
   }
 
   private getPool(): Pool {
@@ -434,6 +438,7 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
       this.snapshotPool = new Pool({
         connectionString: this.connectionUrl,
         max: 2,
+        types: PG_DETERMINISTIC_TYPES,
         options: '-c default_transaction_read_only=on -c statement_timeout=60000',
       });
     }

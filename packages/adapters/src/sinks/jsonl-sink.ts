@@ -1,7 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, type WriteStream } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { once } from 'node:events';
 import { join } from 'node:path';
 import type {
   ColumnName,
@@ -13,32 +12,24 @@ import type {
 import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 import { serializeCellForJson, serializeRowForJsonl } from '../serialization/cell-json.js';
+import { openSafeWriteStream, type SafeWriteStream } from '../serialization/safe-write-stream.js';
 
 function safeFileName(tableId: TableId): string {
   return `${tableId.replaceAll(/[^A-Za-z0-9._-]/g, '_')}.jsonl`;
 }
 
 async function writeWithHash(
-  stream: WriteStream,
+  stream: SafeWriteStream,
   hash: ReturnType<typeof createHash>,
   chunk: string,
 ): Promise<void> {
   hash.update(chunk);
-  if (!stream.write(chunk)) {
-    await once(stream, 'drain');
-  }
-}
-
-function closeStream(stream: WriteStream): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    stream.once('error', reject);
-    stream.end(() => resolve());
-  });
+  await stream.write(chunk);
 }
 
 interface OpenFileState {
   readonly fileName: string;
-  readonly stream: WriteStream;
+  readonly stream: SafeWriteStream;
   readonly hash: ReturnType<typeof createHash>;
 }
 
@@ -68,9 +59,10 @@ export class JsonlSink implements ExportSink {
     const existing = this.files.get(table);
     if (existing !== undefined) return existing;
     const fileName = safeFileName(table);
-    const stream = createWriteStream(join(this.stagingDir, fileName), {
+    const stream = openSafeWriteStream(join(this.stagingDir, fileName), {
       encoding: 'utf8',
       mode: 0o600,
+      flags: 'wx',
     });
     const state: OpenFileState = {
       fileName,
@@ -105,9 +97,10 @@ export class JsonlSink implements ExportSink {
     signal: AbortSignalLike,
   ): Promise<void> {
     const fileName = 'deferred-updates.jsonl';
-    const stream = createWriteStream(join(this.stagingDir, fileName), {
+    const stream = openSafeWriteStream(join(this.stagingDir, fileName), {
       encoding: 'utf8',
       mode: 0o600,
+      flags: 'wx',
     });
     const hash = createHash('sha256');
     let wroteAny = false;
@@ -130,7 +123,7 @@ export class JsonlSink implements ExportSink {
         })}\n`;
         await writeWithHash(stream, hash, line);
       });
-      await closeStream(stream);
+      await stream.close();
       if (wroteAny) {
         this.fileChecksums[fileName] = hash.digest('hex');
       } else {
@@ -148,7 +141,7 @@ export class JsonlSink implements ExportSink {
     }
 
     const closing = [...this.files.values()].map(async (state) => {
-      await closeStream(state.stream);
+      await state.stream.close();
       this.fileChecksums[state.fileName] = state.hash.digest('hex');
     });
     await Promise.all(closing);
