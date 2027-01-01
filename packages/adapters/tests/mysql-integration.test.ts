@@ -1,0 +1,306 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPool } from 'mysql2/promise';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
+import {
+  DirectMysqlSink,
+  JsonlArtifactVerifier,
+  MysqlDbVerifier,
+  MysqlSourceAdapter,
+  SeedScriptSink,
+  SqlDumpSink,
+  nodeHmacSha256,
+} from '../src/index.js';
+
+const MYSQL_URL = process.env['GRAFTDB_TEST_MYSQL_URL'];
+
+const SUITE_DDL_STATEMENTS = [
+  'SET FOREIGN_KEY_CHECKS = 0',
+  'DROP TABLE IF EXISTS order_items',
+  'DROP TABLE IF EXISTS orders',
+  'DROP TABLE IF EXISTS products',
+  'DROP TABLE IF EXISTS categories',
+  'DROP TABLE IF EXISTS users',
+  'DROP TABLE IF EXISTS organizations',
+  `CREATE TABLE organizations (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    owner_id INT NULL
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    org_id INT NOT NULL,
+    email VARCHAR(120) NOT NULL,
+    full_name VARCHAR(120) NOT NULL,
+    metadata JSON NOT NULL,
+    avatar_bytes VARBINARY(32) NULL,
+    display_tag VARCHAR(260) GENERATED ALWAYS AS (CONCAT(full_name, ' <', email, '>')) STORED,
+    UNIQUE KEY uq_users_email (email),
+    CONSTRAINT fk_users_org FOREIGN KEY (org_id) REFERENCES organizations(id)
+  ) ENGINE=InnoDB`,
+  `ALTER TABLE organizations
+    ADD CONSTRAINT fk_org_owner FOREIGN KEY (owner_id) REFERENCES users(id)`,
+  `CREATE TABLE categories (
+    id INT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    parent_id INT NULL,
+    CONSTRAINT fk_categories_parent FOREIGN KEY (parent_id) REFERENCES categories(id)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE products (
+    tenant_id INT NOT NULL,
+    sku VARCHAR(64) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    PRIMARY KEY (tenant_id, sku)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE orders (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    status VARCHAR(32) NOT NULL,
+    created_at DATETIME NOT NULL,
+    CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id)
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE order_items (
+    id INT PRIMARY KEY,
+    order_id INT NOT NULL,
+    tenant_id INT NOT NULL,
+    product_sku VARCHAR(64) NOT NULL,
+    buyer_email VARCHAR(120) NOT NULL,
+    CONSTRAINT fk_oi_order FOREIGN KEY (order_id) REFERENCES orders(id),
+    CONSTRAINT fk_oi_buyer FOREIGN KEY (buyer_email) REFERENCES users(email),
+    CONSTRAINT fk_oi_product FOREIGN KEY (tenant_id, product_sku) REFERENCES products(tenant_id, sku)
+  ) ENGINE=InnoDB`,
+  'SET FOREIGN_KEY_CHECKS = 1',
+];
+
+const SUITE_SEED_STATEMENTS = [
+  'START TRANSACTION',
+  `INSERT INTO organizations (id, name, owner_id) VALUES (1, 'Acme MySQL', NULL), (2, 'Beta MySQL', NULL)`,
+  `INSERT INTO users (id, org_id, email, full_name, metadata, avatar_bytes) VALUES
+    (1, 1, 'mysql.alice.canary@example.test', 'Alice MySQL Canary', '{"tier":"pro"}', X'DEADBEEF'),
+    (2, 2, 'mysql.bob.canary@example.test', 'Bob MySQL Canary', '{"tier":"free"}', X'CAFEBABE')`,
+  'UPDATE organizations SET owner_id = 1 WHERE id = 1',
+  'UPDATE organizations SET owner_id = 2 WHERE id = 2',
+  `INSERT INTO categories (id, name, parent_id) VALUES (1, 'Root', NULL), (2, 'Child', 1)`,
+  `INSERT INTO products (tenant_id, sku, name) VALUES (1, 'SKU-1', 'Starter')`,
+  `INSERT INTO orders (id, user_id, status, created_at) VALUES (100, 1, 'paid', '2026-12-01 00:00:00')`,
+  `INSERT INTO order_items (id, order_id, tenant_id, product_sku, buyer_email) VALUES (1000, 100, 1, 'SKU-1', 'mysql.alice.canary@example.test')`,
+  'COMMIT',
+];
+
+function replaceDatabaseName(rawUrl: string, dbName: string): string {
+  const parsed = new URL(rawUrl);
+  parsed.pathname = `/${dbName}`;
+  return parsed.toString();
+}
+
+function sha256File(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+async function execStatements(url: string, statements: readonly string[]): Promise<void> {
+  const pool = createPool({ uri: url, connectionLimit: 1, multipleStatements: false });
+  const conn = await pool.getConnection();
+  try {
+    await statements.reduce<Promise<void>>(
+      (chain, stmt) =>
+        chain.then(async () => {
+          await conn.query(stmt);
+        }),
+      Promise.resolve(),
+    );
+  } finally {
+    conn.release();
+    await pool.end();
+  }
+}
+
+describe.runIf(Boolean(MYSQL_URL))('MySQL 8.4 live integration suite', () => {
+  const sourceUrl = MYSQL_URL ?? '';
+  const targetSqlDb = 'graft_mysql_target_sql';
+  const targetDirectDb = 'graft_mysql_target_direct';
+  const targetSqlUrl = sourceUrl ? replaceDatabaseName(sourceUrl, targetSqlDb) : '';
+  const targetDirectUrl = sourceUrl ? replaceDatabaseName(sourceUrl, targetDirectDb) : '';
+  let tempDir = '';
+
+  beforeAll(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'graftdb-mysql-it-'));
+    await execStatements(sourceUrl, [
+      ...SUITE_DDL_STATEMENTS,
+      ...SUITE_SEED_STATEMENTS,
+      `DROP DATABASE IF EXISTS \`${targetSqlDb}\``,
+      `DROP DATABASE IF EXISTS \`${targetDirectDb}\``,
+      `CREATE DATABASE \`${targetSqlDb}\``,
+      `CREATE DATABASE \`${targetDirectDb}\``,
+    ]);
+    await Promise.all([
+      execStatements(targetSqlUrl, SUITE_DDL_STATEMENTS),
+      execStatements(targetDirectUrl, SUITE_DDL_STATEMENTS),
+    ]);
+  });
+
+  afterAll(async () => {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    if (sourceUrl) {
+      await execStatements(sourceUrl, [
+        `DROP DATABASE IF EXISTS \`${targetSqlDb}\``,
+        `DROP DATABASE IF EXISTS \`${targetDirectDb}\``,
+      ]);
+    }
+  });
+
+  it('introspects cycles, composite FKs, unique indexes, and generated columns', async () => {
+    const adapter = new MysqlSourceAdapter(sourceUrl);
+    try {
+      const res = await inspectSchema(
+        { introspector: adapter.introspector },
+        { samplePii: true, sampleLimit: 10 },
+        new AbortController().signal,
+      );
+      expect(res.ok, res.ok ? '' : JSON.stringify(res.error)).toBe(true);
+      if (!res.ok) return;
+
+      expect(res.value.summary.dialect).toBe('mysql');
+      expect(res.value.summary.tableCount).toBe(6);
+      // 2 cyclic SCCs: (organizations <-> users) and (categories self-ref)
+      expect(res.value.summary.cyclicSccCount).toBe(2);
+
+      const raw = await adapter.introspector.introspect({}, new AbortController().signal);
+      expect(raw.ok).toBe(true);
+      if (raw.ok) {
+        const users = raw.value.tables.find((t) => t.name === 'users');
+        expect(users?.columns.find((c) => c.name === 'display_tag')?.isGenerated).toBe(true);
+        expect(users?.columns.find((c) => c.name === 'email')?.isUnique).toBe(true);
+      }
+    } finally {
+      await adapter.close();
+    }
+  });
+
+  it('produces deterministic MySQL SQL dump, replays into clean DB, and passes verifier', async () => {
+    const dumpA = join(tempDir, 'mysql-a.sql');
+    const dumpB = join(tempDir, 'mysql-b.sql');
+    const secret = Buffer.from('mysql-deterministic-secret-v1', 'utf8');
+
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'mysql',
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      targets: [
+        { mode: 'full', table: 'orders' },
+        { mode: 'full', table: 'categories' },
+      ],
+    });
+    if (!cfg.ok) throw new Error('Invalid config');
+
+    const runDump = async (outPath: string) => {
+      const source = new MysqlSourceAdapter(sourceUrl);
+      try {
+        const res = await executePull(
+          {
+            source,
+            sink: new SqlDumpSink({ outputPath: outPath, dialect: 'mysql' }),
+            hmacSha256: nodeHmacSha256,
+          },
+          { config: cfg.value, format: 'sql', secretBytes: secret },
+          new AbortController().signal,
+        );
+        expect(res.ok, res.ok ? '' : JSON.stringify(res.error)).toBe(true);
+      } finally {
+        await source.close();
+      }
+    };
+
+    await runDump(dumpA);
+    await runDump(dumpB);
+    expect(sha256File(dumpA)).toBe(sha256File(dumpB));
+
+    const dumpSql = readFileSync(dumpA, 'utf8');
+    const replayPool = createPool({
+      uri: targetSqlUrl,
+      connectionLimit: 1,
+      multipleStatements: true,
+    });
+    try {
+      await replayPool.query(dumpSql);
+    } finally {
+      await replayPool.end();
+    }
+
+    const verifyRes = await verifyArtifact(
+      { verifier: new MysqlDbVerifier(targetSqlUrl) },
+      {
+        targetKind: 'mysql',
+        canaries: ['mysql.alice.canary@example.test', 'Alice MySQL Canary'],
+      },
+      new AbortController().signal,
+    );
+    expect(verifyRes.ok, verifyRes.ok ? '' : JSON.stringify(verifyRes.error)).toBe(true);
+    if (verifyRes.ok) {
+      expect(verifyRes.value.passed, JSON.stringify(verifyRes.value)).toBe(true);
+    }
+  });
+
+  it('pulls via DirectMysqlSink and SeedScriptSink (drizzle) cleanly', async () => {
+    const secret = Buffer.from('mysql-deterministic-secret-v1', 'utf8');
+    const seedDir = join(tempDir, 'mysql-drizzle-seed');
+    const cfg = parseGraftConfig({
+      version: 1,
+      dialect: 'mysql',
+      sourceEnv: 'GRAFTDB_SOURCE_URL',
+      secretEnv: 'GRAFTDB_SECRET',
+      targets: [
+        { mode: 'full', table: 'orders' },
+        { mode: 'full', table: 'categories' },
+      ],
+    });
+    if (!cfg.ok) throw new Error('Invalid config');
+
+    const source = new MysqlSourceAdapter(sourceUrl);
+    try {
+      const directRes = await executePull(
+        {
+          source,
+          sink: new DirectMysqlSink({ sourceUrl, targetUrl: targetDirectUrl }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'direct-mysql', secretBytes: secret },
+        new AbortController().signal,
+      );
+      expect(directRes.ok, directRes.ok ? '' : JSON.stringify(directRes.error)).toBe(true);
+
+      const seedRes = await executePull(
+        {
+          source,
+          sink: new SeedScriptSink({ outputDir: seedDir, framework: 'drizzle' }),
+          hmacSha256: nodeHmacSha256,
+        },
+        { config: cfg.value, format: 'ts-seed', secretBytes: secret },
+        new AbortController().signal,
+      );
+      expect(seedRes.ok).toBe(true);
+    } finally {
+      await source.close();
+    }
+
+    const verifyMysql = await verifyArtifact(
+      { verifier: new MysqlDbVerifier(targetDirectUrl) },
+      { targetKind: 'mysql', canaries: ['mysql.alice.canary@example.test'] },
+      new AbortController().signal,
+    );
+    expect(verifyMysql.ok).toBe(true);
+    if (verifyMysql.ok) expect(verifyMysql.value.passed).toBe(true);
+
+    const verifySeed = await verifyArtifact(
+      { verifier: new JsonlArtifactVerifier(seedDir) },
+      { targetKind: 'jsonl', canaries: ['mysql.alice.canary@example.test'] },
+      new AbortController().signal,
+    );
+    expect(verifySeed.ok).toBe(true);
+    if (verifySeed.ok) expect(verifySeed.value.passed).toBe(true);
+  });
+});

@@ -4,6 +4,7 @@ import { open, readFile, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
+import { createPool, type Pool as MysqlPool, type PoolConnection } from 'mysql2/promise';
 import { Pool } from 'pg';
 import {
   err,
@@ -14,6 +15,12 @@ import {
   type VerifyCheckResult,
 } from '@ghost-alpha/graftdb-contracts';
 import type { AbortSignalLike, ArtifactVerifierPort } from '@ghost-alpha/graftdb-core';
+import {
+  quoteMysqlIdentifier,
+  quoteMysqlTable,
+  redactMysqlUrl,
+} from '../dialects/mysql/mysql-quote.js';
+import { MysqlSchemaIntrospector } from '../dialects/mysql/mysql-introspector.js';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from '../dialects/postgres/pg-quote.js';
 import { PostgresSchemaIntrospector } from '../dialects/postgres/pg-introspector.js';
 import {
@@ -420,6 +427,222 @@ export class PostgresDbVerifier implements ArtifactVerifierPort {
       return err({
         code: 'INTROSPECTION',
         message: `PostgreSQL canary scan failed: ${raw.replaceAll(this.connectionUrl, redactPgUrl(this.connectionUrl))}`,
+      });
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.introspector.close();
+    if (this.pool !== null) {
+      const pool = this.pool;
+      this.pool = null;
+      await pool.end();
+    }
+  }
+}
+
+function readMysqlCount(rows: unknown): number {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  const first: unknown = rows[0];
+  if (typeof first !== 'object' || first === null) return 0;
+  const val = new Map(Object.entries(first)).get('cnt');
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'bigint') return Number(val);
+  if (typeof val === 'string') {
+    const parsed = Number.parseInt(val, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+/** Verifies a MySQL 8+ database (read-only) for FK anti-joins, unique duplicates, and PII canaries. */
+export class MysqlDbVerifier implements ArtifactVerifierPort {
+  private pool: MysqlPool | null = null;
+  private cachedSchema: RawSchemaMetadata | null = null;
+  private readonly introspector: MysqlSchemaIntrospector;
+
+  constructor(
+    private readonly connectionUrl: string,
+    private readonly includeSchemas?: readonly string[],
+  ) {
+    this.introspector = new MysqlSchemaIntrospector(connectionUrl);
+  }
+
+  private async getSchema(signal: AbortSignalLike): Promise<Result<RawSchemaMetadata, GraftError>> {
+    if (this.cachedSchema !== null) return ok(this.cachedSchema);
+    const introspectOpts =
+      this.includeSchemas !== undefined && this.includeSchemas.length > 0
+        ? { includeSchemas: this.includeSchemas }
+        : {};
+    const res = await this.introspector.introspect(introspectOpts, signal);
+    if (res.ok) this.cachedSchema = res.value;
+    return res;
+  }
+
+  private getPool(): MysqlPool {
+    if (this.pool === null) {
+      this.pool = createPool({
+        uri: this.connectionUrl,
+        connectionLimit: 2,
+        multipleStatements: false,
+      });
+    }
+    return this.pool;
+  }
+
+  private async withReadOnlyConnection<T>(fn: (conn: PoolConnection) => Promise<T>): Promise<T> {
+    const conn = await this.getPool().getConnection();
+    try {
+      await conn.query('SET SESSION TRANSACTION READ ONLY');
+      return await fn(conn);
+    } finally {
+      conn.release();
+    }
+  }
+
+  async checkReferentialIntegrity(
+    signal: AbortSignalLike,
+  ): Promise<Result<VerifyCheckResult, GraftError>> {
+    const schemaRes = await this.getSchema(signal);
+    if (!schemaRes.ok) return err(schemaRes.error);
+
+    try {
+      const fks = schemaRes.value.tables.flatMap((t) => t.foreignKeys);
+      const violations: string[] = [];
+
+      await this.withReadOnlyConnection(async (conn) => {
+        await runSequential(fks, async (fk) => {
+          if (signal.aborted) throw new Error('Cancelled');
+          const fromTable = quoteMysqlTable(fk.fromTable);
+          const toTable = quoteMysqlTable(fk.toTable);
+          const nonNullCheck = fk.fromColumns
+            .map((c) => `c.${quoteMysqlIdentifier(c)} IS NOT NULL`)
+            .join(fk.matchType === 'FULL' ? ' OR ' : ' AND ');
+          const joinCond = fk.fromColumns
+            .map(
+              (fc, i) =>
+                `p.${quoteMysqlIdentifier(fk.toColumns[i] ?? fc)} = c.${quoteMysqlIdentifier(fc)}`,
+            )
+            .join(' AND ');
+          const [rows] = await conn.query(
+            `SELECT COUNT(*) AS cnt FROM ${fromTable} c WHERE (${nonNullCheck}) AND NOT EXISTS (SELECT 1 FROM ${toTable} p WHERE ${joinCond})`,
+          );
+          const cnt = readMysqlCount(rows);
+          if (cnt > 0) {
+            violations.push(`${fk.id}: ${cnt} orphaned row(s)`);
+          }
+        });
+      });
+
+      const passed = violations.length === 0;
+      return ok({
+        kind: 'referential-integrity',
+        passed,
+        details: passed
+          ? `All ${fks.length} foreign key constraint(s) passed with 0 orphans`
+          : `${violations.length} foreign key constraint(s) have orphaned rows`,
+        ...(passed ? {} : { violations }),
+      });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      return err({
+        code: 'INTROSPECTION',
+        message: `MySQL RI check failed: ${raw.replaceAll(this.connectionUrl, redactMysqlUrl(this.connectionUrl))}`,
+      });
+    }
+  }
+
+  async checkUniqueConstraints(
+    signal: AbortSignalLike,
+  ): Promise<Result<VerifyCheckResult, GraftError>> {
+    const schemaRes = await this.getSchema(signal);
+    if (!schemaRes.ok) return err(schemaRes.error);
+
+    try {
+      const tasks = schemaRes.value.tables.flatMap((t) =>
+        t.uniqueConstraints.map((uq) => ({ table: t, uq })),
+      );
+      const violations: string[] = [];
+
+      await this.withReadOnlyConnection(async (conn) => {
+        await runSequential(tasks, async ({ table, uq }) => {
+          if (uq.columns.length === 0) return;
+          const cols = uq.columns.map(quoteMysqlIdentifier).join(', ');
+          const notNull = uq.columns
+            .map((c) => `${quoteMysqlIdentifier(c)} IS NOT NULL`)
+            .join(' AND ');
+          const [rows] = await conn.query(
+            `SELECT COUNT(*) AS cnt FROM (SELECT ${cols} FROM ${quoteMysqlTable(table.id)} WHERE ${notNull} GROUP BY ${cols} HAVING COUNT(*) > 1) dups`,
+          );
+          const cnt = readMysqlCount(rows);
+          if (cnt > 0) {
+            violations.push(`${table.id}(${uq.columns.join(', ')}): ${cnt} duplicate key(s)`);
+          }
+        });
+      });
+
+      const passed = violations.length === 0;
+      return ok({
+        kind: 'unique-constraints',
+        passed,
+        details: passed
+          ? 'All global unique constraints passed with 0 duplicates'
+          : `${violations.length} unique constraint(s) have duplicate keys`,
+        ...(passed ? {} : { violations }),
+      });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      return err({
+        code: 'INTROSPECTION',
+        message: `MySQL unique check failed: ${raw.replaceAll(this.connectionUrl, redactMysqlUrl(this.connectionUrl))}`,
+      });
+    }
+  }
+
+  async scanForCanaries(
+    canaries: readonly string[],
+    signal: AbortSignalLike,
+  ): Promise<Result<VerifyCheckResult, GraftError>> {
+    const schemaRes = await this.getSchema(signal);
+    if (!schemaRes.ok) return err(schemaRes.error);
+
+    try {
+      const checks = schemaRes.value.tables.flatMap((t) =>
+        t.columns
+          .filter((c) => c.normalizedType === 'string' || c.normalizedType === 'json')
+          .flatMap((col) => canaries.map((canary) => ({ table: t.id, col: col.name, canary }))),
+      );
+      const violations: string[] = [];
+
+      await this.withReadOnlyConnection(async (conn) => {
+        await runSequential(checks, async ({ table, col, canary }) => {
+          if (signal.aborted) throw new Error('Cancelled');
+          // Use literal LOCATE() instead of LIKE so `%` and `_` in canaries never act as wildcards.
+          const [rows] = await conn.query(
+            `SELECT COUNT(*) AS cnt FROM ${quoteMysqlTable(table)} WHERE LOCATE(?, CAST(${quoteMysqlIdentifier(col)} AS CHAR)) > 0`,
+            [canary],
+          );
+          const cnt = readMysqlCount(rows);
+          if (cnt > 0) {
+            violations.push(`${table}.${col}: ${cnt} row(s) contain canary "${canary}"`);
+          }
+        });
+      });
+
+      const passed = violations.length === 0;
+      return ok({
+        kind: 'pii-canary',
+        passed,
+        details: passed
+          ? `0/${canaries.length} PII canaries found across MySQL tables`
+          : `Detected ${violations.length} PII canary leak(s)`,
+        ...(passed ? {} : { violations }),
+      });
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error);
+      return err({
+        code: 'INTROSPECTION',
+        message: `MySQL canary scan failed: ${raw.replaceAll(this.connectionUrl, redactMysqlUrl(this.connectionUrl))}`,
       });
     }
   }

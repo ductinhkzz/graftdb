@@ -432,7 +432,12 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const outputRootDir = resolve(options.outputRootDir);
   const sessionToken = randomBytes(32).toString('hex');
   const ephemeralPreviewKey = randomBytes(32);
-  const defaultSchema = options.dialect === 'postgres' ? 'public' : 'main';
+  const defaultSchema =
+    options.dialect === 'postgres'
+      ? 'public'
+      : options.dialect === 'mysql'
+        ? (options.includeSchemas?.[0] ?? 'public')
+        : 'main';
 
   let cachedState: CachedState | null = null;
   let currentConfig: GraftConfig | null = options.initialConfig ?? null;
@@ -837,7 +842,7 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
         case 'sql':
           sink = new SqlDumpSink({
             outputPath: resolvedOutPath,
-            dialect: options.dialect === 'postgres' ? 'postgres' : 'sqlite',
+            dialect: options.dialect,
             ...(ddlStatements !== undefined ? { ddlStatements } : {}),
             ...(serialColumns !== undefined ? { serialColumns } : {}),
           });

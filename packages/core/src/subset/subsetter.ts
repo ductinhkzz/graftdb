@@ -656,7 +656,12 @@ export async function executePull(
   if (!planResult.ok) return err(planResult.error);
   const plan = planResult.value;
 
-  const defaultSchema = schema.dialect === 'sqlite' ? 'main' : 'public';
+  const defaultSchema =
+    schema.dialect === 'sqlite'
+      ? 'main'
+      : schema.dialect === 'postgres'
+        ? 'public'
+        : (schema.tables[0]?.schema ?? 'public');
 
   // Ensure every table in the schema that will participate has a primary key.
   for (const target of options.config.targets) {

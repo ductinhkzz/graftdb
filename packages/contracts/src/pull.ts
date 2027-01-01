@@ -3,7 +3,13 @@ import type { PiiRule } from './config.js';
 import type { FilterExpr } from './filter.js';
 import type { CellValue } from './schema.js';
 
-export type ExportFormat = 'sql' | 'jsonl' | 'ts-seed' | 'direct-sqlite' | 'direct-postgres';
+export type ExportFormat =
+  | 'sql'
+  | 'jsonl'
+  | 'ts-seed'
+  | 'direct-sqlite'
+  | 'direct-postgres'
+  | 'direct-mysql';
 
 export type SeedFramework = 'prisma' | 'drizzle' | 'generic';
 

@@ -28,48 +28,48 @@ const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter
 Usage:
   graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
-  graftdb verify  --kind <sqlite|postgres|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
+  graftdb verify  --kind <sqlite|postgres|mysql|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
   graftdb studio  (--db <path|url> | --db-env <ENV_VAR>) [options]
 
 Inspect Options:
-  --db <path|url>                      SQLite file path or PostgreSQL URL (read-only)
-  --db-env <ENV_VAR>                   Read DB URL/path from env var (recommended for Postgres)
-  --dialect <sqlite|postgres>          Explicit dialect (auto-detected if omitted)
-  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
+  --db <path|url>                      SQLite path, PostgreSQL URL, or MySQL URL (read-only)
+  --db-env <ENV_VAR>                   Read DB URL/path from env var (recommended for Postgres/MySQL)
+  --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
   --sample                             Boost PII detection with bounded read-only samples
   --sample-limit <1..50>               Max sampled rows per table (default: 20)
   --on-unbreakable-cycle <policy>      error | defer-constraints | disable-fk-checks (default: error)
   --json                               Emit machine-readable JSON report
 
 Pull Options:
-  --db <path|url>                      Source SQLite file path or PostgreSQL URL (read-only)
+  --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
   --db-env <ENV_VAR>                   Read source DB URL/path from env var
-  --target-env <ENV_VAR>               Read direct-postgres target URL from env var
+  --target-env <ENV_VAR>               Read direct-postgres / direct-mysql target URL from env var
   --out <path>                         Output file (sql/sqlite) or directory (jsonl/ts-seed)
-  --format <fmt>                       sql | jsonl | ts-seed | sqlite | postgres (default: sql)
+  --format <fmt>                       sql | jsonl | ts-seed | sqlite | postgres | mysql (default: sql)
   --framework <prisma|drizzle|generic> Seed script framework for ts-seed (default: generic)
   --config <graftdb.yaml>              Declarative config file (env var references only)
   --target <table>[:<limit>]           Target table shorthand (repeatable)
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)
   --include-ddl                        Include CREATE TABLE/INDEX DDL in SQLite SQL dump
   --no-auto-pii                        Only apply explicit PII rules from config
-  --allow-remote-target                Allow writing to non-local PostgreSQL target host
+  --allow-remote-target                Allow writing to non-local PostgreSQL/MySQL target host
   --json                               Emit machine-readable JSON summary
 
 Verify Options:
-  --kind <sqlite|postgres|jsonl|sql>   Target artifact kind
-  --target <path>                      File/directory/DB path to verify
-  --target-env <ENV_VAR>               Read PostgreSQL URL from env var
-  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
-  --canary <text>                      Fail if plaintext PII canary appears (repeatable)
-  --expected-sha256 <hex>              Verify cross-run determinism against expected digest
-  --json                               Emit machine-readable JSON report
+  --kind <sqlite|postgres|mysql|jsonl|sql>  Target artifact kind
+  --target <path>                           File/directory/DB path to verify
+  --target-env <ENV_VAR>                    Read PostgreSQL/MySQL URL from env var
+  --schema <name>                           PostgreSQL schema or MySQL database (repeatable)
+  --canary <text>                           Fail if plaintext PII canary appears (repeatable)
+  --expected-sha256 <hex>                   Verify cross-run determinism against expected digest
+  --json                                    Emit machine-readable JSON report
 
 Studio Options:
-  --db <path|url>                      Source SQLite file path or PostgreSQL URL (read-only)
+  --db <path|url>                      Source SQLite path, PostgreSQL URL, or MySQL URL (read-only)
   --db-env <ENV_VAR>                   Read source DB URL/path from env var
-  --dialect <sqlite|postgres>          Explicit dialect (auto-detected if omitted)
-  --schema <name>                      PostgreSQL schema to include (repeatable, default: public)
+  --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
   --config <graftdb.yaml>              Enable comment-preserving saving to graftdb.yaml
   --port <0..65535>                    Loopback port on 127.0.0.1 (default: ephemeral)
   --secret-env <ENV_VAR>               Env var holding HMAC secret (default: GRAFTDB_SECRET)

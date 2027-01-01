@@ -5,9 +5,11 @@ import type { VerifyTargetKind } from '@ghost-alpha/graftdb-contracts';
 import { verifyArtifact, type ArtifactVerifierPort } from '@ghost-alpha/graftdb-core';
 import {
   JsonlArtifactVerifier,
+  MysqlDbVerifier,
   PostgresDbVerifier,
   SqlDumpVerifier,
   SqliteDbVerifier,
+  parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
 import { formatVerifyReport } from '../format-verify.js';
 import type { IoStreams } from './inspect.js';
@@ -16,6 +18,7 @@ function parseTargetKind(raw: string): VerifyTargetKind | null {
   switch (raw) {
     case 'sqlite':
     case 'postgres':
+    case 'mysql':
     case 'jsonl':
     case 'sql':
       return raw;
@@ -66,12 +69,14 @@ export async function runVerifyCommand(
 
   const kindRaw = parsed.values.kind;
   if (kindRaw === undefined) {
-    io.stderr('Error: --kind <sqlite|postgres|jsonl|sql> is required.\n');
+    io.stderr('Error: --kind <sqlite|postgres|mysql|jsonl|sql> is required.\n');
     return 2;
   }
   const kind = parseTargetKind(kindRaw);
   if (kind === null) {
-    io.stderr(`Error: invalid --kind "${kindRaw}". Expected sqlite | postgres | jsonl | sql.\n`);
+    io.stderr(
+      `Error: invalid --kind "${kindRaw}". Expected sqlite | postgres | mysql | jsonl | sql.\n`,
+    );
     return 2;
   }
 
@@ -99,6 +104,15 @@ export async function runVerifyCommand(
         ? parsed.values.schema
         : ['public'];
     verifier = new PostgresDbVerifier(target, schemas);
+  } else if (kind === 'mysql') {
+    const mysqlDefaultDb = parseMysqlDatabaseName(target);
+    const schemas =
+      parsed.values.schema !== undefined && parsed.values.schema.length > 0
+        ? parsed.values.schema
+        : mysqlDefaultDb !== null
+          ? [mysqlDefaultDb]
+          : undefined;
+    verifier = new MysqlDbVerifier(target, schemas);
   } else {
     const resolvedPath = resolve(target);
     if (!existsSync(resolvedPath)) {

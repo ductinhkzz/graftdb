@@ -40,6 +40,7 @@
   "dependencies": {
     "@ghost-alpha/graftdb-contracts": "workspace:*",
     "@ghost-alpha/graftdb-core": "workspace:*",
+    "mysql2": "^3.27.0",
     "pg": "^8.23.1",
     "pg-cursor": "^2.22.1",
     "yaml": "^2.9.1"

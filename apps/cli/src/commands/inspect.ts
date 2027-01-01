@@ -1,11 +1,13 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { OnUnbreakableCyclePolicy } from '@ghost-alpha/graftdb-contracts';
+import type { DialectKind, OnUnbreakableCyclePolicy } from '@ghost-alpha/graftdb-contracts';
 import { inspectSchema, type SchemaIntrospector } from '@ghost-alpha/graftdb-core';
 import {
+  MysqlSchemaIntrospector,
   PostgresSchemaIntrospector,
   SqliteSchemaIntrospector,
+  parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
 import { formatInspectReport } from '../format-inspect.js';
 
@@ -25,10 +27,12 @@ function parseCyclePolicy(value: string): OnUnbreakableCyclePolicy | null {
   }
 }
 
-function parseDialect(raw: string | undefined, dbTarget: string): 'sqlite' | 'postgres' | null {
-  if (raw === 'sqlite' || raw === 'postgres') return raw;
+function parseDialect(raw: string | undefined, dbTarget: string): DialectKind | null {
+  if (raw === 'sqlite' || raw === 'postgres' || raw === 'mysql') return raw;
   if (raw === undefined) {
-    return /^postgres(ql)?:\/\//i.test(dbTarget) ? 'postgres' : 'sqlite';
+    if (/^postgres(ql)?:\/\//i.test(dbTarget)) return 'postgres';
+    if (/^mysql2?:\/\//i.test(dbTarget)) return 'mysql';
+    return 'sqlite';
   }
   return null;
 }
@@ -87,13 +91,17 @@ export async function runInspectCommand(
   }
 
   if (dbTarget === undefined || dbTarget.trim().length === 0) {
-    io.stderr('Error: --db <sqlite-file|postgres-url> or --db-env <ENV_VAR> is required.\n');
+    io.stderr(
+      'Error: --db <sqlite-file|postgres-url|mysql-url> or --db-env <ENV_VAR> is required.\n',
+    );
     return 2;
   }
 
   const dialect = parseDialect(parsed.values.dialect, dbTarget);
   if (dialect === null) {
-    io.stderr(`Error: invalid --dialect "${parsed.values.dialect}". Expected sqlite | postgres.\n`);
+    io.stderr(
+      `Error: invalid --dialect "${parsed.values.dialect}". Expected sqlite | postgres | mysql.\n`,
+    );
     return 2;
   }
 
@@ -120,6 +128,8 @@ export async function runInspectCommand(
   let introspector: SchemaIntrospector;
   if (dialect === 'postgres') {
     introspector = new PostgresSchemaIntrospector(dbTarget);
+  } else if (dialect === 'mysql') {
+    introspector = new MysqlSchemaIntrospector(dbTarget);
   } else {
     const resolvedPath = resolve(dbTarget);
     if (!existsSync(resolvedPath)) {
@@ -130,7 +140,13 @@ export async function runInspectCommand(
   }
 
   try {
-    const schemas = parsed.values.schema;
+    const mysqlDefaultDb = dialect === 'mysql' ? parseMysqlDatabaseName(dbTarget) : null;
+    const schemas =
+      parsed.values.schema !== undefined && parsed.values.schema.length > 0
+        ? parsed.values.schema
+        : mysqlDefaultDb !== null
+          ? [mysqlDefaultDb]
+          : undefined;
     const inspectOptions = {
       onUnbreakableCycle: policy,
       samplePii: parsed.values.sample,

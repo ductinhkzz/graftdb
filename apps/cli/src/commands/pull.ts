@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   parseGraftConfig,
+  type DialectKind,
   type ExportFormat,
   type GraftConfig,
   type SeedFramework,
@@ -11,16 +12,20 @@ import {
 } from '@ghost-alpha/graftdb-contracts';
 import { executePull, type ExportSink, type SourceDialectAdapter } from '@ghost-alpha/graftdb-core';
 import {
+  DirectMysqlSink,
   DirectPostgresSink,
   DirectSqliteSink,
   FileBackedDeferredUpdateStore,
   JsonlSink,
+  MysqlSourceAdapter,
   PostgresSourceAdapter,
   SeedScriptSink,
   SqlDumpSink,
   SqliteSourceAdapter,
   loadGraftConfigFile,
   nodeHmacSha256,
+  parseMysqlDatabaseName,
+  validateMysqlTargetSafety,
   validatePostgresTargetSafety,
   validateSqliteTargetSafety,
   type SerialColumnRef,
@@ -35,11 +40,14 @@ function parseFormat(raw: string): ExportFormat | null {
     case 'ts-seed':
     case 'direct-sqlite':
     case 'direct-postgres':
+    case 'direct-mysql':
       return raw;
     case 'sqlite':
       return 'direct-sqlite';
     case 'postgres':
       return 'direct-postgres';
+    case 'mysql':
+      return 'direct-mysql';
     default:
       return null;
   }
@@ -154,7 +162,7 @@ export async function runPullCommand(
   const format = parseFormat(parsed.values.format);
   if (format === null) {
     io.stderr(
-      `Error: invalid --format "${parsed.values.format}". Expected sql | jsonl | ts-seed | sqlite | postgres.\n`,
+      `Error: invalid --format "${parsed.values.format}". Expected sql | jsonl | ts-seed | sqlite | postgres | mysql.\n`,
     );
     return 2;
   }
@@ -207,11 +215,14 @@ export async function runPullCommand(
       }
       targets.push(target);
     }
-    const inferredDialect =
+    const inferredDialect: DialectKind =
       parsed.values.dialect === 'postgres' ||
       (dbInput !== undefined && /^postgres(ql)?:\/\//i.test(dbInput))
         ? 'postgres'
-        : 'sqlite';
+        : parsed.values.dialect === 'mysql' ||
+            (dbInput !== undefined && /^mysql2?:\/\//i.test(dbInput))
+          ? 'mysql'
+          : 'sqlite';
     const built = parseGraftConfig({
       version: 1,
       dialect: inferredDialect,
@@ -241,13 +252,21 @@ export async function runPullCommand(
     return 2;
   }
 
-  const isPostgresSource =
+  const sourceDialect: DialectKind =
     config.dialect === 'postgres' ||
     parsed.values.dialect === 'postgres' ||
-    /^postgres(ql)?:\/\//i.test(dbInput);
+    /^postgres(ql)?:\/\//i.test(dbInput)
+      ? 'postgres'
+      : config.dialect === 'mysql' ||
+          parsed.values.dialect === 'mysql' ||
+          /^mysql2?:\/\//i.test(dbInput)
+        ? 'mysql'
+        : 'sqlite';
+  const isNetworkSource = sourceDialect === 'postgres' || sourceDialect === 'mysql';
 
   let outPath = '';
   let pgTargetUrl: string | undefined;
+  let mysqlTargetUrl: string | undefined;
 
   if (format === 'direct-postgres') {
     const targetEnvName = parsed.values['target-env'] ?? config.targetEnv ?? 'GRAFTDB_TARGET_URL';
@@ -266,6 +285,23 @@ export async function runPullCommand(
       return 2;
     }
     outPath = targetEnvName;
+  } else if (format === 'direct-mysql') {
+    const targetEnvName = parsed.values['target-env'] ?? config.targetEnv ?? 'GRAFTDB_TARGET_URL';
+    mysqlTargetUrl = env[targetEnvName];
+    if (mysqlTargetUrl === undefined || mysqlTargetUrl.trim().length === 0) {
+      io.stderr(`Error: target MySQL env var "${targetEnvName}" is missing or empty.\n`);
+      return 2;
+    }
+    const safety = validateMysqlTargetSafety(
+      dbInput,
+      mysqlTargetUrl,
+      parsed.values['allow-remote-target'],
+    );
+    if (!safety.ok) {
+      io.stderr(`Error [${safety.error.code}]: ${safety.error.message}\n`);
+      return 2;
+    }
+    outPath = targetEnvName;
   } else {
     const outArg = parsed.values.out;
     if (outArg === undefined || outArg.trim().length === 0) {
@@ -275,8 +311,8 @@ export async function runPullCommand(
     outPath = resolve(outArg);
   }
 
-  const sourcePath = isPostgresSource ? dbInput : resolve(dbInput);
-  if (!isPostgresSource && !existsSync(sourcePath)) {
+  const sourcePath = isNetworkSource ? dbInput : resolve(dbInput);
+  if (!isNetworkSource && !existsSync(sourcePath)) {
     io.stderr(`Error: SQLite database file not found: ${dbInput}\n`);
     return 1;
   }
@@ -289,15 +325,23 @@ export async function runPullCommand(
     }
   }
 
+  const mysqlDefaultDb = sourceDialect === 'mysql' ? parseMysqlDatabaseName(sourcePath) : null;
   const schemas =
     parsed.values.schema !== undefined && parsed.values.schema.length > 0
       ? parsed.values.schema
-      : ['public'];
+      : sourceDialect === 'postgres'
+        ? ['public']
+        : mysqlDefaultDb !== null
+          ? [mysqlDefaultDb]
+          : undefined;
 
-  const sqliteSource = isPostgresSource ? null : new SqliteSourceAdapter(sourcePath);
-  const pgSource = isPostgresSource ? new PostgresSourceAdapter(sourcePath, schemas) : null;
+  const sqliteSource = sourceDialect === 'sqlite' ? new SqliteSourceAdapter(sourcePath) : null;
+  const pgSource =
+    sourceDialect === 'postgres' ? new PostgresSourceAdapter(sourcePath, schemas) : null;
+  const mysqlSource =
+    sourceDialect === 'mysql' ? new MysqlSourceAdapter(sourcePath, schemas) : null;
   const source: SourceDialectAdapter =
-    pgSource ?? sqliteSource ?? new SqliteSourceAdapter(sourcePath);
+    pgSource ?? mysqlSource ?? sqliteSource ?? new SqliteSourceAdapter(sourcePath);
   const spillStore = new FileBackedDeferredUpdateStore(10_000);
 
   try {
@@ -326,7 +370,7 @@ export async function runPullCommand(
       case 'sql':
         sink = new SqlDumpSink({
           outputPath: outPath,
-          dialect: isPostgresSource ? 'postgres' : 'sqlite',
+          dialect: sourceDialect,
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
           ...(serialColumns !== undefined ? { serialColumns } : {}),
         });
@@ -354,6 +398,17 @@ export async function runPullCommand(
           targetUrl: pgTargetUrl,
           allowRemoteTarget: parsed.values['allow-remote-target'],
           ...(serialColumns !== undefined ? { serialColumns } : {}),
+        });
+        break;
+      case 'direct-mysql':
+        if (mysqlTargetUrl === undefined) {
+          io.stderr('Error: missing MySQL target URL.\n');
+          return 2;
+        }
+        sink = new DirectMysqlSink({
+          sourceUrl: sourcePath,
+          targetUrl: mysqlTargetUrl,
+          allowRemoteTarget: parsed.values['allow-remote-target'],
         });
         break;
     }

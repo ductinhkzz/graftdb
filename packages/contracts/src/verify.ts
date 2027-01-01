@@ -1,4 +1,4 @@
-export type VerifyTargetKind = 'sqlite' | 'postgres' | 'jsonl' | 'sql';
+export type VerifyTargetKind = 'sqlite' | 'postgres' | 'mysql' | 'jsonl' | 'sql';
 
 type VerifyCheckKind =
   | 'referential-integrity'

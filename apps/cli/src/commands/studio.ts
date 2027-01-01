@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { GraftConfig } from '@ghost-alpha/graftdb-contracts';
+import type { DialectKind, GraftConfig } from '@ghost-alpha/graftdb-contracts';
 import type { SourceDialectAdapter } from '@ghost-alpha/graftdb-core';
 import {
+  MysqlSourceAdapter,
   PostgresSourceAdapter,
   SqliteSourceAdapter,
   loadGraftConfigFile,
+  parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
 import { startStudioServer } from '../studio/server.js';
@@ -108,20 +110,34 @@ export async function runStudioCommand(
   }
 
   if (dbInput === undefined || dbInput.trim().length === 0) {
-    io.stderr('Error: --db <sqlite-file|postgres-url> or --db-env <ENV_VAR> is required.\n');
+    io.stderr(
+      'Error: --db <sqlite-file|postgres-url|mysql-url> or --db-env <ENV_VAR> is required.\n',
+    );
     return 2;
   }
 
   const dialectRaw = parsed.values.dialect;
-  if (dialectRaw !== undefined && dialectRaw !== 'sqlite' && dialectRaw !== 'postgres') {
-    io.stderr(`Error: invalid --dialect "${dialectRaw}". Expected sqlite | postgres.\n`);
+  if (
+    dialectRaw !== undefined &&
+    dialectRaw !== 'sqlite' &&
+    dialectRaw !== 'postgres' &&
+    dialectRaw !== 'mysql'
+  ) {
+    io.stderr(`Error: invalid --dialect "${dialectRaw}". Expected sqlite | postgres | mysql.\n`);
     return 2;
   }
 
-  const isPostgres =
+  const dialect: DialectKind =
     dialectRaw === 'postgres' ||
     initialConfig?.dialect === 'postgres' ||
-    /^postgres(ql)?:\/\//i.test(dbInput);
+    /^postgres(ql)?:\/\//i.test(dbInput)
+      ? 'postgres'
+      : dialectRaw === 'mysql' ||
+          initialConfig?.dialect === 'mysql' ||
+          /^mysql2?:\/\//i.test(dbInput)
+        ? 'mysql'
+        : 'sqlite';
+  const isNetwork = dialect === 'postgres' || dialect === 'mysql';
 
   let port = 0;
   if (parsed.values.port !== undefined) {
@@ -138,20 +154,28 @@ export async function runStudioCommand(
     port = num;
   }
 
-  const sourcePath = isPostgres ? undefined : resolve(dbInput);
+  const sourcePath = isNetwork ? undefined : resolve(dbInput);
   if (sourcePath !== undefined && !existsSync(sourcePath)) {
     io.stderr(`Error: SQLite database file not found: ${dbInput}\n`);
     return 1;
   }
 
+  const mysqlDefaultDb = dialect === 'mysql' ? parseMysqlDatabaseName(dbInput) : null;
   const schemas =
     parsed.values.schema !== undefined && parsed.values.schema.length > 0
       ? parsed.values.schema
-      : ['public'];
+      : dialect === 'postgres'
+        ? ['public']
+        : mysqlDefaultDb !== null
+          ? [mysqlDefaultDb]
+          : undefined;
 
-  const source: SourceDialectAdapter = isPostgres
-    ? new PostgresSourceAdapter(dbInput, schemas)
-    : new SqliteSourceAdapter(sourcePath ?? resolve(dbInput));
+  const source: SourceDialectAdapter =
+    dialect === 'postgres'
+      ? new PostgresSourceAdapter(dbInput, schemas)
+      : dialect === 'mysql'
+        ? new MysqlSourceAdapter(dbInput, schemas)
+        : new SqliteSourceAdapter(sourcePath ?? resolve(dbInput));
 
   const secretEnvName = initialConfig?.secretEnv ?? parsed.values['secret-env'];
   const outputRootDir = resolve(parsed.values['out-dir'] ?? process.cwd());
@@ -160,9 +184,9 @@ export async function runStudioCommand(
   try {
     handle = await startStudioServer({
       source,
-      dialect: isPostgres ? 'postgres' : 'sqlite',
+      dialect,
       ...(sourcePath !== undefined ? { sourcePath } : {}),
-      includeSchemas: schemas,
+      ...(schemas !== undefined ? { includeSchemas: schemas } : {}),
       ...(initialConfig !== undefined ? { initialConfig } : {}),
       ...(configPath !== undefined ? { configPath } : {}),
       secretEnvName,
