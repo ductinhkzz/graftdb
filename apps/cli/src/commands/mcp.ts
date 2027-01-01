@@ -26,7 +26,7 @@ export async function runMcpCommand(
   signal: AbortSignal,
   io: IoStreams,
   env: Readonly<Record<string, string | undefined>> = process.env,
-  version = '0.2.0',
+  version = '0.3.0',
 ): Promise<number> {
   let parsed: ReturnType<
     typeof parseArgs<{

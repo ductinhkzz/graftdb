@@ -75,7 +75,7 @@ pnpm run demo:ci-seed
 
 ```yaml
 - name: Generate deterministic seed & verify zero PII leaks
-  uses: ductinhkzz/graftdb@v0.2.0
+  uses: ductinhkzz/graftdb@v0.3.0
   env:
     GRAFTDB_SOURCE_URL: ${{ secrets.STAGING_READONLY_URL }}
     GRAFTDB_SECRET: ${{ secrets.GRAFTDB_SEED_KEY }}

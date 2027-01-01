@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2027-01-02
+
+### Added
+
+- **Cross-Dialect SQLite Export (`@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`):**
+  - Added `sqlite-ddl-synthesizer.ts` (`createSqliteTableNameResolver`, `synthesizeSqliteDdl`) enabling `PostgreSQL/MySQL → Local SQLite` DDL synthesis and export (`--format sqlite` / `--format sqlite-sql`) across CLI and Studio.
+- **Nested JSON / JSONB Path Masking (`@ghost-alpha/graftdb-core`):**
+  - Added `json_mask` transformer (`packages/core/src/pii/json-masker.ts`) supporting `$.a.b`, `$.items[*].phone`, and `$..token` on JSONB/JSON and SQLite text columns.
+- **Ergonomic `--where` Parser & `--truncate` (`@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`):**
+  - Added pure recursive-descent `parseWhereExpression` (`packages/contracts/src/filter-parser.ts`), string/object `where` YAML shorthands, CLI `--where`, and repeatable `--truncate` across `direct-postgres`, `direct-mysql`, and `direct-sqlite` sinks.
+- **Auto-Wired Prisma/Drizzle Seeds & Supabase Init Preset (`@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`):**
+  - Added `prisma-schema-parser.ts` (`parsePrismaSchema`) and upgraded `SeedScriptSink` (`--format ts-seed --framework prisma|drizzle`) with FK-ordered upserts/inserts and automatic `--prisma-schema` detection (`./prisma/schema.prisma`).
+  - Added `graftdb init --preset supabase` to introspect `public` + `auth`, wire virtual FK `public.profiles → auth.users`, mask `raw_user_meta_data`/`identity_data` via `json_mask`, and apply a `constant` dev bcrypt hash to `encrypted_password`.
+- **MCP Server for AI Coding Agents (`@ghost-alpha/graftdb`):**
+  - Added zero-dependency JSON-RPC 2.0 stdio MCP server (`graftdb mcp`) exposing `graftdb_schema_graph`, `graftdb_refresh_sandbox` (refuses to expose unverified sandboxes), and `graftdb_query_sandbox` (read-only static + runtime SQLite authorizer).
+- **Zero-Config Onboarding & Browser Schema Importer (`@ghost-alpha/graftdb`, `@ghost-alpha/graftdb-studio`):**
+  - Added `graftdb demo`, zero-arg `graftdb studio` (auto-launches interactive demo), `--ephemeral-secret`, and `.env` / `.env.local` auto-loading.
+  - Linked `@ghost-alpha/graftdb-core` into `apps/studio` and added client-side Prisma/SQL schema importer (`schema-importer.ts`, `import-schema-dialog.tsx`) running `planSchema` + `classifySchemaPii` 100% locally in Browser Studio Demo.
+
+### Fixed
+
+- **PII Classifier & Pseudonymizer Accuracy:**
+  - Added type guards so `email_verified_at`, `password_updated_at`, `email_count`, and `ip_version` are not misclassified, and enforced `PERSON_NAME_TABLES` precedence on join tables.
+  - Supported PostgreSQL `NUMERIC`/`BIGINT` string jitter, epoch-safe `date_shift`, `constant` transformer, DSU `min(maxLength)`, collision-safe `UNIQUE` generation (`redact`, `phone`, `ip_address`, names), and explicit PII drift warnings.
+- **Subsetter Correctness & Memory:**
+  - Honored `--schema` and `graftdb.yaml` `schemas` during `pull`, skipped PK-less child tables on downward expansion with explicit warnings, switched `exportSingleTable` to lazy chunked `decodeTupleKey`, and fixed `edgeId` in `graftdb.example.yaml`.
+- **Adapter & Sink Fidelity:**
+  - Lazy-loaded `node:sqlite` (`load-sqlite.ts`) to suppress `ExperimentalWarning` on PostgreSQL/MySQL commands.
+  - Added pool-local timezone-safe `PG_DETERMINISTIC_TYPES`, PostgreSQL native `ARRAY` (`{ pgArray }`), partitioned parent table discovery (`relkind IN ('r', 'p') AND NOT c.relispartition`), `GENERATED ALWAYS AS IDENTITY` (`OVERRIDING SYSTEM VALUE`), `disableFkChecks` parity, and `openSafeWriteStream`.
+
+### Security
+
+- **Verifier & CI Action Hardening:**
+  - Guarded `SqlDumpVerifier` with static + SQLite `enableDefensive`/`setAuthorizer` checks blocking `ATTACH DATABASE`, reported honest `[SKIP]` for non-SQLite/no-DDL/>50 MiB dumps, and added `realpathSync` containment in `JsonlArtifactVerifier`.
+  - Added case-insensitive and escaped canary scanning, consolidated 1-query-per-table DB canary scans, `--canary-file`, and `::add-mask::` + `0o600` temp canary file + `$GITHUB_STEP_SUMMARY` in `action.yml`.
+- **Studio & Seed Script Hardening:**
+  - Upgraded Studio auth to `POST /api/session` `HttpOnly; SameSite=Strict` cookie (fixes browser reload lockout), locked `secretEnv`, added `409 OUTPUT_EXISTS` overwrite protection, and wired `res.on('close')` abort propagation.
+  - Added prototype-pollution (`__proto__`) and path-containment (`resolveContainedDataFile`) guards in generated Prisma/Drizzle seed scripts.
+
+### Changed
+
+- Refreshed `README.md` positioning with an honest comparison table (Snaplet sunset, Neosync archived, Greenmask, `pg_anon`, Cloud Branching).
+- Updated `action.yml`, `README.md`, and `apps/cli/src/commands/mcp.ts` default version references to `0.3.0`.
+
 ## [0.2.0] - 2027-01-01
 
 ### Added
