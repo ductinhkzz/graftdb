@@ -1,6 +1,6 @@
 {
   "name": "@ghost-alpha/graftdb-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Pure zero-I/O graph planner, cycle breaker, DSU PII pseudonymizer, and subsetting engine for GraftDB",
   "keywords": [
     "graftdb",
