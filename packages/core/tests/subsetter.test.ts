@@ -12,7 +12,7 @@ import {
   type RawSchemaMetadata,
   type RowRecord,
   type TableId,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import {
   executePull,
   type ExportSink,

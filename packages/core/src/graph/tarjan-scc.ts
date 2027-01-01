@@ -1,4 +1,4 @@
-import type { ForeignKeyEdge, SccGroup, TableId } from '@graftdb/contracts';
+import type { ForeignKeyEdge, SccGroup, TableId } from '@ghost-alpha/graftdb-contracts';
 import { compareStrings } from './compare.js';
 import type { SchemaGraph } from './schema-graph.js';
 

@@ -6,7 +6,7 @@ import type {
   SchemaPlan,
   TableId,
   TargetRule,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 export interface TableNodeViewData {
   readonly tableId: TableId;

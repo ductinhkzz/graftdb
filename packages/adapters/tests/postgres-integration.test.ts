@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { parseGraftConfig } from '@graftdb/contracts';
-import { executePull, inspectSchema, verifyArtifact } from '@graftdb/core';
+import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import { executePull, inspectSchema, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   DirectPostgresSink,
   JsonlArtifactVerifier,

@@ -10,7 +10,7 @@ import {
   type RawSchemaMetadata,
   type TableId,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 const NON_PERSON_NAME_TABLES = new Set([
   'product',

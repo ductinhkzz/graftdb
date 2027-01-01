@@ -1,4 +1,8 @@
-import { asEncodedTupleKey, type CellValue, type EncodedTupleKey } from '@graftdb/contracts';
+import {
+  asEncodedTupleKey,
+  type CellValue,
+  type EncodedTupleKey,
+} from '@ghost-alpha/graftdb-contracts';
 
 const HEX_DIGITS = '0123456789abcdef';
 

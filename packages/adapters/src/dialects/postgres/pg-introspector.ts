@@ -17,8 +17,12 @@ import {
   type TableId,
   type TableMeta,
   type UniqueConstraintMeta,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, IntrospectOptions, SchemaIntrospector } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type {
+  AbortSignalLike,
+  IntrospectOptions,
+  SchemaIntrospector,
+} from '@ghost-alpha/graftdb-core';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from './pg-quote.js';
 
 export const PG_CAPABILITIES: DialectCapabilities = {

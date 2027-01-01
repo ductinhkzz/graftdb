@@ -13,7 +13,7 @@ import {
   type CycleUnbreakableError,
   type TableId,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { compareStrings } from './compare.js';
 import { BinaryMinHeap } from './min-heap.js';
 

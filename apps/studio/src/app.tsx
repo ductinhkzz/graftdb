@@ -6,7 +6,7 @@ import type {
   StudioSchemaResponse,
   TableId,
   TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { HeaderBar } from '@/components/header-bar';
 import { InspectorPanel } from '@/components/inspector-panel';
 import { PullRunnerDialog } from '@/components/pull-runner-dialog';

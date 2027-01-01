@@ -1,5 +1,5 @@
 {
-  "name": "@graftdb/core",
+  "name": "@ghost-alpha/graftdb-core",
   "version": "0.1.1",
   "description": "Pure zero-I/O graph planner, cycle breaker, DSU PII pseudonymizer, and subsetting engine for GraftDB",
   "keywords": [
@@ -38,7 +38,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@graftdb/contracts": "workspace:*"
+    "@ghost-alpha/graftdb-contracts": "workspace:*"
   },
   "engines": {
     "node": ">=22.5.0"

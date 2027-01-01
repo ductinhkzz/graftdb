@@ -1,11 +1,11 @@
-# `@graftdb/adapters`
+# `@ghost-alpha/graftdb-adapters`
 
 SQLite (`node:sqlite`) and PostgreSQL (`pg` + `pg-cursor`) read-only introspectors, pinned snapshot sessions, streaming export sinks (`sql`, `jsonl`, `ts-seed`, `sqlite`, `postgres`), comment-preserving YAML config writer, disk-backed deferred update spill store, and artifact verifiers for [GraftDB](https://github.com/ductinhkzz/graftdb).
 
 ## Install
 
 ```bash
-npm install @graftdb/adapters
+npm install @ghost-alpha/graftdb-adapters
 ```
 
 Requires **Node.js >= 22.5.0**.

@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asColumnName, asTableId, parseGraftConfig } from '@graftdb/contracts';
-import { executePull } from '@graftdb/core';
+import { asColumnName, asTableId, parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import { executePull } from '@ghost-alpha/graftdb-core';
 import {
   DirectSqliteSink,
   FileBackedDeferredUpdateStore,

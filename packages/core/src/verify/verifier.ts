@@ -6,7 +6,7 @@ import {
   type VerifyCheckResult,
   type VerifyReport,
   type VerifyTargetKind,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import type { AbortSignalLike, ArtifactVerifierPort } from '../ports/index.js';
 
 export interface VerifyArtifactOptions {

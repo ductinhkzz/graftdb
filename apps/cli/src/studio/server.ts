@@ -29,7 +29,7 @@ import {
   type StudioSchemaResponse,
   type TableId,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import {
   classifySchemaPii,
   createPseudonymizer,
@@ -38,7 +38,7 @@ import {
   type ExportSink,
   type ReadSnapshotSession,
   type SourceDialectAdapter,
-} from '@graftdb/core';
+} from '@ghost-alpha/graftdb-core';
 import {
   DirectSqliteSink,
   FileBackedDeferredUpdateStore,
@@ -51,7 +51,7 @@ import {
   validateSqliteTargetSafety,
   type SerialColumnRef,
   PostgresSourceAdapter,
-} from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-adapters';
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
 const LOOPBACK_HOST = '127.0.0.1';

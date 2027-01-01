@@ -6,7 +6,7 @@ import {
   type NormalizedColumnType,
   type RawSchemaMetadata,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { classifySchemaPii, refinePiiWithSamples, tokenizeIdentifier } from '../src/index.js';
 
 function col(

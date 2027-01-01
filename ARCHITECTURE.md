@@ -3,20 +3,20 @@
 GraftDB follows a strict **Clean / Hexagonal** monorepo layout with one-way dependency arrows:
 
 ```text
-@graftdb/contracts  <--  @graftdb/core  <--  @graftdb/adapters  <--  apps/cli (graftdb)
+@ghost-alpha/graftdb-contracts  <--  @ghost-alpha/graftdb-core  <--  @ghost-alpha/graftdb-adapters  <--  apps/cli (graftdb)
         ^                                                                    ^
-        └──────────────────────  apps/studio (@graftdb/studio)  ─────────────┘ (loopback HTTP/SSE)
+        └──────────────────────  apps/studio (@ghost-alpha/graftdb-studio)  ─────────────┘ (loopback HTTP/SSE)
 ```
 
 ## Package Responsibilities
 
-| Package              | Purpose                                                                                                                                                                           | External Runtime Dependencies |
-| :------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------- |
-| `@graftdb/contracts` | Branded domain IDs, canonical Schema IR, Zod-validated `graftdb.yaml` config, structured Filter AST, `Result<T, E>`, discriminated error unions, and CLI/Studio DTOs.             | `zod`                         |
-| `@graftdb/core`      | Pure domain algorithms and consumer-owned ports (`SchemaIntrospector`, `ReadSnapshotSession`, `ExportSink`, `ArtifactVerifierPort`, `HmacSha256Fn`). **Zero I/O, zero `node:*`.** | None                          |
-| `@graftdb/adapters`  | SQLite (`node:sqlite`) & PostgreSQL (`pg` + `pg-cursor`) adapters, HMAC-SHA256, `yaml` loader/writer, spill store, `sql`/`jsonl`/`ts-seed`/`direct-*` sinks, and verifiers.       | `pg`, `pg-cursor`, `yaml`     |
-| `apps/cli`           | Composition root wiring CLI parsing (`node:util` `parseArgs`), cancellation (`AbortController`), adapters, `inspect`/`pull`/`verify` commands, and loopback Studio server.        | None                          |
-| `apps/studio`        | Local-first visual SPA (`React 19`, `Tailwind CSS v4`, `shadcn v4 base-mira` / `@base-ui/react`, `@xyflow/react`). Built by Vite into `apps/cli/dist/studio-ui`.                  | UI-only (not in CLI runtime)  |
+| Package                          | Purpose                                                                                                                                                                           | External Runtime Dependencies |
+| :------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------- |
+| `@ghost-alpha/graftdb-contracts` | Branded domain IDs, canonical Schema IR, Zod-validated `graftdb.yaml` config, structured Filter AST, `Result<T, E>`, discriminated error unions, and CLI/Studio DTOs.             | `zod`                         |
+| `@ghost-alpha/graftdb-core`      | Pure domain algorithms and consumer-owned ports (`SchemaIntrospector`, `ReadSnapshotSession`, `ExportSink`, `ArtifactVerifierPort`, `HmacSha256Fn`). **Zero I/O, zero `node:*`.** | None                          |
+| `@ghost-alpha/graftdb-adapters`  | SQLite (`node:sqlite`) & PostgreSQL (`pg` + `pg-cursor`) adapters, HMAC-SHA256, `yaml` loader/writer, spill store, `sql`/`jsonl`/`ts-seed`/`direct-*` sinks, and verifiers.       | `pg`, `pg-cursor`, `yaml`     |
+| `apps/cli`                       | Composition root wiring CLI parsing (`node:util` `parseArgs`), cancellation (`AbortController`), adapters, `inspect`/`pull`/`verify` commands, and loopback Studio server.        | None                          |
+| `apps/studio`                    | Local-first visual SPA (`React 19`, `Tailwind CSS v4`, `shadcn v4 base-mira` / `@base-ui/react`, `@xyflow/react`). Built by Vite into `apps/cli/dist/studio-ui`.                  | UI-only (not in CLI runtime)  |
 
 ## Core Graph, Subsetting, PII & Verification Pipeline
 

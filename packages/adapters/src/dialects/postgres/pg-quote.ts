@@ -1,4 +1,10 @@
-import { err, ok, type GraftError, type Result, type TableId } from '@graftdb/contracts';
+import {
+  err,
+  ok,
+  type GraftError,
+  type Result,
+  type TableId,
+} from '@ghost-alpha/graftdb-contracts';
 
 export function quotePgIdentifier(identifier: string): string {
   return `"${identifier.replaceAll('"', '""')}"`;

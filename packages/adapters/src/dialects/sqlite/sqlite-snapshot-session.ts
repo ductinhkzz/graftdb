@@ -14,13 +14,13 @@ import {
   type SeedKeyQuery,
   type TableId,
   type TupleKeyLookupQuery,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import {
   encodeTupleKey,
   type AbortSignalLike,
   type ReadSnapshotSession,
   type SourceDialectAdapter,
-} from '@graftdb/core';
+} from '@ghost-alpha/graftdb-core';
 import { compileSqliteFilter } from './sqlite-filter-compiler.js';
 import {
   SQLITE_CAPABILITIES,

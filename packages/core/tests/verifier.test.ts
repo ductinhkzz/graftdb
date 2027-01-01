@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ok } from '@graftdb/contracts';
+import { ok } from '@ghost-alpha/graftdb-contracts';
 import { verifyArtifact, type ArtifactVerifierPort } from '../src/index.js';
 
 function makeFakeVerifier(overrides: Partial<ArtifactVerifierPort> = {}): ArtifactVerifierPort {

@@ -13,7 +13,7 @@ import {
   type RowRecord,
   type TableId,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import type { HmacSha256Fn, PiiTransformer, TransformContext } from '../ports/index.js';
 import {
   CITIES_V1,
@@ -28,7 +28,7 @@ import {
 const HEX_DIGITS = '0123456789abcdef';
 
 /**
- * Pure UTF-8 encoder keeping @graftdb/core free of DOM/Node TextEncoder globals.
+ * Pure UTF-8 encoder keeping @ghost-alpha/graftdb-core free of DOM/Node TextEncoder globals.
  */
 function encodeUtf8(input: string): Uint8Array {
   const bytes: number[] = [];

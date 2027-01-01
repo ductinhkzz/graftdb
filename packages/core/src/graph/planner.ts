@@ -10,7 +10,7 @@ import {
   type SchemaPlan,
   type TableId,
   type VirtualForeignKeyInput,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { resolveSccCycle } from './cycle-breaker.js';
 import { buildFkEquivalenceClasses } from './fk-equivalence.js';
 import { topologicalSortSccs } from './kahn-topo.js';

@@ -7,8 +7,8 @@ import type {
   RowRecord,
   SinkBeginOptions,
   TableId,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, ExportSink } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import {
   quotePgIdentifier,
   quotePgTable,

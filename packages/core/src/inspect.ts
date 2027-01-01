@@ -8,7 +8,7 @@ import {
   type Result,
   type TableId,
   type VirtualForeignKeyInput,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { planSchema } from './graph/planner.js';
 import { classifySchemaPii, refinePiiWithSamples } from './pii/classifier.js';
 import type { AbortSignalLike, SchemaIntrospector } from './ports/index.js';

@@ -9,7 +9,7 @@ import {
   type GraftError,
   type Result,
   type TableId,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { quoteSqliteIdentifier } from './sqlite-introspector.js';
 
 export interface CompiledSqliteFilter {

@@ -12,7 +12,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { GitBranch, KeyRound, ShieldAlert, Table2, Target } from 'lucide-react';
-import type { TableId } from '@graftdb/contracts';
+import type { TableId } from '@ghost-alpha/graftdb-contracts';
 import { cn } from 'cn';
 import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';

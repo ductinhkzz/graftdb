@@ -7,7 +7,7 @@ import {
   makeTableId,
   type ColumnMeta,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { createPseudonymizer, type HmacSha256Fn } from '../src/index.js';
 
 const testHmac: HmacSha256Fn = (key, msg) => createHmac('sha256', key).update(msg).digest();

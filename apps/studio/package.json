@@ -1,5 +1,5 @@
 {
-  "name": "@graftdb/studio",
+  "name": "@ghost-alpha/graftdb-studio",
   "version": "0.1.1",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
-    "@graftdb/contracts": "workspace:*",
+    "@ghost-alpha/graftdb-contracts": "workspace:*",
     "@xyflow/react": "^13.1.0",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

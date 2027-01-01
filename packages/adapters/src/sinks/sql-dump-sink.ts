@@ -10,8 +10,8 @@ import type {
   RowRecord,
   SinkBeginOptions,
   TableId,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, ExportSink } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import { quotePgIdentifier, quotePgTable } from '../dialects/postgres/pg-quote.js';
 import type { SerialColumnRef } from '../dialects/postgres/pg-snapshot-session.js';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';

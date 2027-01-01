@@ -1,4 +1,4 @@
-import type { CellValue } from '@graftdb/contracts';
+import type { CellValue } from '@ghost-alpha/graftdb-contracts';
 
 /**
  * JSON-safe tagged encoding for CellValue preserving `bigint` and `Uint8Array` losslessly.

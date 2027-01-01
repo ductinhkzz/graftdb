@@ -1,4 +1,4 @@
-import type { InspectReport } from '@graftdb/contracts';
+import type { InspectReport } from '@ghost-alpha/graftdb-contracts';
 
 export function formatInspectReport(report: InspectReport): string {
   const { summary, plan, piiFindings } = report;

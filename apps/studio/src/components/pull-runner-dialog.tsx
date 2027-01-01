@@ -6,7 +6,7 @@ import type {
   PullSummary,
   StudioJobEvent,
   StudioPullFormat,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';

@@ -1,5 +1,5 @@
 import { Database, FileCode2, Moon, Play, RefreshCw, ShieldCheck, Sun } from 'lucide-react';
-import type { DialectKind } from '@graftdb/contracts';
+import type { DialectKind } from '@ghost-alpha/graftdb-contracts';
 import { ToneBadge } from '@/components/tone-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';

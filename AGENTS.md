@@ -6,19 +6,19 @@ Vendor-neutral architecture and contribution guide for human contributors and co
 
 Strict one-way dependencies (zero circular imports):
 
-- `packages/contracts` (`@graftdb/contracts`) — Shared types, Zod schemas, branded IDs, Filter AST, error unions.
-- `packages/core` (`@graftdb/core`) — Pure domain logic and consumer-owned ports. **Never import `node:*`, filesystem APIs, database drivers, HTTP servers, or UI frameworks here.**
-- `packages/adapters` (`@graftdb/adapters`) — Concrete I/O implementations of core ports (`node:sqlite`, PostgreSQL, sinks, verifiers, YAML config, crypto).
+- `packages/contracts` (`@ghost-alpha/graftdb-contracts`) — Shared types, Zod schemas, branded IDs, Filter AST, error unions.
+- `packages/core` (`@ghost-alpha/graftdb-core`) — Pure domain logic and consumer-owned ports. **Never import `node:*`, filesystem APIs, database drivers, HTTP servers, or UI frameworks here.**
+- `packages/adapters` (`@ghost-alpha/graftdb-adapters`) — Concrete I/O implementations of core ports (`node:sqlite`, PostgreSQL, sinks, verifiers, YAML config, crypto).
 - `apps/cli` (`graftdb`) — Composition root, CLI commands, and hardened loopback Studio server.
-- `apps/studio` (`@graftdb/studio`) — Local-first visual SPA (`React 19`, `Tailwind CSS v4`, `shadcn v4 base-mira`, `@xyflow/react`). Uses lowercase `kebab-case` filenames.
+- `apps/studio` (`@ghost-alpha/graftdb-studio`) — Local-first visual SPA (`React 19`, `Tailwind CSS v4`, `shadcn v4 base-mira`, `@xyflow/react`). Uses lowercase `kebab-case` filenames.
 
-Always import sibling packages through their public package entrypoint (`@graftdb/contracts`, `@graftdb/core`, `@graftdb/adapters`), never deep internal source paths.
+Always import sibling packages through their public package entrypoint (`@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, `@ghost-alpha/graftdb-adapters`), never deep internal source paths.
 
 ## Commands
 
 Requires Node.js >= 22.5.0 and pnpm.
 
-- `pnpm build` — Compile all workspace packages (`tsc -b`) and build `@graftdb/studio` via Vite into `apps/cli/dist/studio-ui`.
+- `pnpm build` — Compile all workspace packages (`tsc -b`) and build `@ghost-alpha/graftdb-studio` via Vite into `apps/cli/dist/studio-ui`.
 - `pnpm typecheck` — Strict type verification with zero emit.
 - `pnpm lint` — Static analysis (`oxlint --deny-warnings`).
 - `pnpm format` / `pnpm format:check` — Code formatting (`oxfmt`).

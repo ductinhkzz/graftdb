@@ -8,7 +8,7 @@ import {
   type TableId,
   type TableMeta,
   type VirtualForeignKeyInput,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 import { compareStrings } from './compare.js';
 

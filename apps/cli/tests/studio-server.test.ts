@@ -11,8 +11,8 @@ import type {
   StudioJobEvent,
   StudioPreviewResponse,
   StudioSchemaResponse,
-} from '@graftdb/contracts';
-import { SqliteSourceAdapter, loadGraftConfigFile } from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-contracts';
+import { SqliteSourceAdapter, loadGraftConfigFile } from '@ghost-alpha/graftdb-adapters';
 import { startStudioServer, type StudioServerHandle } from '../src/studio/server.js';
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url));

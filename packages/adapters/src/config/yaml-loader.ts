@@ -9,7 +9,7 @@ import {
   type GraftConfig,
   type GraftError,
   type Result,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 /**
  * Loads and strictly validates a `graftdb.yaml` configuration file.

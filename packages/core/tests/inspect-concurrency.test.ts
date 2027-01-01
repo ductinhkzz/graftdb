@@ -6,7 +6,7 @@ import {
   type DialectCapabilities,
   type RawSchemaMetadata,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { inspectSchema, type SchemaIntrospector } from '../src/index.js';
 
 const CAPS: DialectCapabilities = {

@@ -7,7 +7,7 @@ import {
   type PiiFinding,
   type RawSchemaMetadata,
   type SchemaPlan,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { buildGraphLayout } from '../src/lib/graph-layout';
 
 describe('buildGraphLayout', () => {

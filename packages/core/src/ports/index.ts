@@ -15,7 +15,7 @@ import type {
   TableId,
   TupleKeyLookupQuery,
   VerifyCheckResult,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 /** Pure runtime-agnostic cancellation token structurally compatible with AbortSignal. */
 export interface AbortSignalLike {

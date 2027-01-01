@@ -5,7 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { asColumnName, asTableId, parseGraftConfig, type GraftConfig } from '@graftdb/contracts';
+import {
+  asColumnName,
+  asTableId,
+  parseGraftConfig,
+  type GraftConfig,
+} from '@ghost-alpha/graftdb-contracts';
 import {
   JsonlArtifactVerifier,
   compilePgFilter,
@@ -16,7 +21,7 @@ import {
   saveGraftConfigFile,
   validatePostgresTargetSafety,
   validateSqliteTargetSafety,
-} from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-adapters';
 import { runCli } from '../src/cli.js';
 
 const tempDirs: string[] = [];

@@ -9,8 +9,8 @@ import type {
   ExportManifest,
   RowRecord,
   TableId,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, ExportSink } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 import { serializeCellForJson, serializeRowForJsonl } from '../serialization/cell-json.js';
 

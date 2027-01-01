@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asColumnName, makeTableId } from '@graftdb/contracts';
+import { asColumnName, makeTableId } from '@ghost-alpha/graftdb-contracts';
 import {
   compilePgFilter,
   formatPgLiteral,

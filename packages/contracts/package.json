@@ -1,5 +1,5 @@
 {
-  "name": "@graftdb/contracts",
+  "name": "@ghost-alpha/graftdb-contracts",
   "version": "0.1.1",
   "description": "Canonical schema IR, Zod config schemas, Filter AST, and DTOs for GraftDB",
   "keywords": [

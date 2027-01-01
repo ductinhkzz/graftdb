@@ -10,7 +10,7 @@ import {
   type NormalizedColumnType,
   type RawSchemaMetadata,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { planSchema } from '../src/index.js';
 
 const SQLITE_CAPS: DialectCapabilities = {

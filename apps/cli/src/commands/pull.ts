@@ -8,8 +8,8 @@ import {
   type GraftConfig,
   type SeedFramework,
   type TargetRule,
-} from '@graftdb/contracts';
-import { executePull, type ExportSink, type SourceDialectAdapter } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import { executePull, type ExportSink, type SourceDialectAdapter } from '@ghost-alpha/graftdb-core';
 import {
   DirectPostgresSink,
   DirectSqliteSink,
@@ -24,7 +24,7 @@ import {
   validatePostgresTargetSafety,
   validateSqliteTargetSafety,
   type SerialColumnRef,
-} from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
 import { formatPullSummary } from '../format-pull.js';
 

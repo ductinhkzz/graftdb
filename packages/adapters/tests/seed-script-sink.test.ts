@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { parseGraftConfig } from '@graftdb/contracts';
-import { executePull, verifyArtifact } from '@graftdb/core';
+import { parseGraftConfig } from '@ghost-alpha/graftdb-contracts';
+import { executePull, verifyArtifact } from '@ghost-alpha/graftdb-core';
 import {
   JsonlArtifactVerifier,
   SeedScriptSink,

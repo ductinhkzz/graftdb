@@ -1,14 +1,14 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { VerifyTargetKind } from '@graftdb/contracts';
-import { verifyArtifact, type ArtifactVerifierPort } from '@graftdb/core';
+import type { VerifyTargetKind } from '@ghost-alpha/graftdb-contracts';
+import { verifyArtifact, type ArtifactVerifierPort } from '@ghost-alpha/graftdb-core';
 import {
   JsonlArtifactVerifier,
   PostgresDbVerifier,
   SqlDumpVerifier,
   SqliteDbVerifier,
-} from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-adapters';
 import { formatVerifyReport } from '../format-verify.js';
 import type { IoStreams } from './inspect.js';
 

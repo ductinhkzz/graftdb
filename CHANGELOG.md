@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Package-scoped `README.md` documentation and public `publishConfig` (`access: "public"`) for `graftdb`, `@graftdb/contracts`, `@graftdb/core`, and `@graftdb/adapters`.
+- Package-scoped `README.md` documentation and public `publishConfig` (`access: "public"`) for `graftdb`, `@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, and `@ghost-alpha/graftdb-adapters`.
 
 ## [0.1.0] - 2026-12-31
 

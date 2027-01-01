@@ -128,11 +128,11 @@ node apps/cli/dist/cli.js studio --db ./app.sqlite --config ./graftdb.yaml
 
 ```mermaid
 flowchart LR
-  C["@graftdb/contracts<br/>(Zod, Schema IR, Filter AST)"]
-  CORE["@graftdb/core<br/>(Pure Engine: Tarjan, Kahn, DSU,<br/>Two-Stage Subsetter, HMAC PII)"]
-  ADAPT["@graftdb/adapters<br/>(SQLite, PostgreSQL, Sinks,<br/>Verifiers, YAML Config, Spill)"]
+  C["@ghost-alpha/graftdb-contracts<br/>(Zod, Schema IR, Filter AST)"]
+  CORE["@ghost-alpha/graftdb-core<br/>(Pure Engine: Tarjan, Kahn, DSU,<br/>Two-Stage Subsetter, HMAC PII)"]
+  ADAPT["@ghost-alpha/graftdb-adapters<br/>(SQLite, PostgreSQL, Sinks,<br/>Verifiers, YAML Config, Spill)"]
   CLI["apps/cli (graftdb)<br/>(inspect | pull | verify | studio)"]
-  UI["apps/studio (@graftdb/studio)<br/>(React 19, Tailwind v4, shadcn v4,<br/>@xyflow/react SPA)"]
+  UI["apps/studio (@ghost-alpha/graftdb-studio)<br/>(React 19, Tailwind v4, shadcn v4,<br/>@xyflow/react SPA)"]
 
   C --> CORE
   CORE --> ADAPT

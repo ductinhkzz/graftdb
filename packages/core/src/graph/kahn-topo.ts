@@ -1,4 +1,4 @@
-import type { SccGroup, TableId } from '@graftdb/contracts';
+import type { SccGroup, TableId } from '@ghost-alpha/graftdb-contracts';
 import { compareStrings } from './compare.js';
 import { BinaryMinHeap } from './min-heap.js';
 import type { SchemaGraph } from './schema-graph.js';

@@ -1,4 +1,4 @@
-import type { PullSummary } from '@graftdb/contracts';
+import type { PullSummary } from '@ghost-alpha/graftdb-contracts';
 
 export function formatPullSummary(
   summary: PullSummary,

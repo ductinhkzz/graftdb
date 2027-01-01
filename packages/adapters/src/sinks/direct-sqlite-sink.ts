@@ -12,8 +12,8 @@ import {
   type Result,
   type RowRecord,
   type TableId,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, ExportSink } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { AbortSignalLike, ExportSink } from '@ghost-alpha/graftdb-core';
 import { quoteSqliteIdentifier } from '../dialects/sqlite/sqlite-introspector.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 

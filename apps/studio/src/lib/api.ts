@@ -6,7 +6,7 @@ import type {
   StudioSaveConfigResponse,
   StudioSchemaResponse,
   StudioStartPullRequest,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 
 let inMemoryToken: string | null = null;
 

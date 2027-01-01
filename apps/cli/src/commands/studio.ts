@@ -2,9 +2,13 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { GraftConfig } from '@graftdb/contracts';
-import type { SourceDialectAdapter } from '@graftdb/core';
-import { PostgresSourceAdapter, SqliteSourceAdapter, loadGraftConfigFile } from '@graftdb/adapters';
+import type { GraftConfig } from '@ghost-alpha/graftdb-contracts';
+import type { SourceDialectAdapter } from '@ghost-alpha/graftdb-core';
+import {
+  PostgresSourceAdapter,
+  SqliteSourceAdapter,
+  loadGraftConfigFile,
+} from '@ghost-alpha/graftdb-adapters';
 import type { IoStreams } from './inspect.js';
 import { startStudioServer } from '../studio/server.js';
 

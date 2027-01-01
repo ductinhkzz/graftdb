@@ -10,8 +10,8 @@ import {
   asTableId,
   type CellValue,
   type DeferredUpdateRecord,
-} from '@graftdb/contracts';
-import type { DeferredUpdateSpillStore } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { DeferredUpdateSpillStore } from '@ghost-alpha/graftdb-core';
 import { deserializeCellFromJson, serializeCellForJson } from '../serialization/cell-json.js';
 import { drainAsyncIterable } from '../serialization/async-drain.js';
 

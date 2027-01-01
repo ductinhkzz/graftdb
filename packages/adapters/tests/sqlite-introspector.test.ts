@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { inspectSchema } from '@graftdb/core';
+import { inspectSchema } from '@ghost-alpha/graftdb-core';
 import { SqliteSchemaIntrospector } from '../src/index.js';
 
 const tempDirs: string[] = [];

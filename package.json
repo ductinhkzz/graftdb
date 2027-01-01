@@ -6,7 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "tsc -b && pnpm --filter @graftdb/studio build",
+    "build": "tsc -b && pnpm --filter @ghost-alpha/graftdb-studio build",
     "typecheck": "pnpm -r --if-present run typecheck",
     "lint": "oxlint --deny-warnings packages apps",
     "format": "oxfmt --write .",

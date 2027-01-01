@@ -12,8 +12,8 @@ import {
   type RawSchemaMetadata,
   type Result,
   type VerifyCheckResult,
-} from '@graftdb/contracts';
-import type { AbortSignalLike, ArtifactVerifierPort } from '@graftdb/core';
+} from '@ghost-alpha/graftdb-contracts';
+import type { AbortSignalLike, ArtifactVerifierPort } from '@ghost-alpha/graftdb-core';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from '../dialects/postgres/pg-quote.js';
 import { PostgresSchemaIntrospector } from '../dialects/postgres/pg-introspector.js';
 import {

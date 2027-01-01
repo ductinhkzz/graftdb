@@ -4,7 +4,7 @@ import {
   type DomainKey,
   type FkEquivalenceClass,
   type TableId,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { compareStrings } from './compare.js';
 import type { SchemaGraph } from './schema-graph.js';
 

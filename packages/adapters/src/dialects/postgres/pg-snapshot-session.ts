@@ -16,13 +16,13 @@ import {
   type SeedKeyQuery,
   type TableId,
   type TupleKeyLookupQuery,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import {
   encodeTupleKey,
   type AbortSignalLike,
   type ReadSnapshotSession,
   type SourceDialectAdapter,
-} from '@graftdb/core';
+} from '@ghost-alpha/graftdb-core';
 import { compilePgFilter } from './pg-filter-compiler.js';
 import { PG_CAPABILITIES, PostgresSchemaIntrospector, pgValueToCell } from './pg-introspector.js';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from './pg-quote.js';

@@ -1,11 +1,11 @@
-# `@graftdb/contracts`
+# `@ghost-alpha/graftdb-contracts`
 
 Canonical Schema IR, branded identifiers, Zod-validated `graftdb.yaml` configuration schemas, recursive `FilterExpr` AST, discriminated error unions, and inspect/pull/verify/Studio DTOs for [GraftDB](https://github.com/ductinhkzz/graftdb).
 
 ## Install
 
 ```bash
-npm install @graftdb/contracts
+npm install @ghost-alpha/graftdb-contracts
 ```
 
 For the CLI and local-first Visual Studio, install [`graftdb`](https://www.npmjs.com/package/graftdb) instead:

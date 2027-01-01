@@ -1,9 +1,12 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { OnUnbreakableCyclePolicy } from '@graftdb/contracts';
-import { inspectSchema, type SchemaIntrospector } from '@graftdb/core';
-import { PostgresSchemaIntrospector, SqliteSchemaIntrospector } from '@graftdb/adapters';
+import type { OnUnbreakableCyclePolicy } from '@ghost-alpha/graftdb-contracts';
+import { inspectSchema, type SchemaIntrospector } from '@ghost-alpha/graftdb-core';
+import {
+  PostgresSchemaIntrospector,
+  SqliteSchemaIntrospector,
+} from '@ghost-alpha/graftdb-adapters';
 import { formatInspectReport } from '../format-inspect.js';
 
 export interface IoStreams {

@@ -6,8 +6,13 @@ import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { asColumnName, asEdgeId, asTableId, parseGraftConfig } from '@graftdb/contracts';
-import { classifySchemaPii, executePull, planSchema } from '@graftdb/core';
+import {
+  asColumnName,
+  asEdgeId,
+  asTableId,
+  parseGraftConfig,
+} from '@ghost-alpha/graftdb-contracts';
+import { classifySchemaPii, executePull, planSchema } from '@ghost-alpha/graftdb-core';
 import {
   FileBackedDeferredUpdateStore,
   PostgresSourceAdapter,
@@ -15,7 +20,7 @@ import {
   SqlDumpVerifier,
   SqliteSourceAdapter,
   nodeHmacSha256,
-} from '@graftdb/adapters';
+} from '@ghost-alpha/graftdb-adapters';
 
 const SQLITE_CAPABILITIES = {
   kind: 'sqlite',

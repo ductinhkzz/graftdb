@@ -17,7 +17,7 @@ Thank you for contributing to GraftDB.
 ## Standards
 
 - Follow the module boundaries in [ARCHITECTURE.md](./ARCHITECTURE.md) and [AGENTS.md](./AGENTS.md).
-- Keep `@graftdb/core` pure (zero I/O, zero `node:*`, zero database drivers).
+- Keep `@ghost-alpha/graftdb-core` pure (zero I/O, zero `node:*`, zero database drivers).
 - Use synthetic test fixtures only — never commit real databases, credentials, or PII.
 - Ship unit or integration tests alongside every behavior change.
 - Follow Conventional Commits (`feat:`, `fix:`, `refactor:`, `perf:`, `docs:`, `test:`, `chore:`).

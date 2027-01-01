@@ -23,7 +23,7 @@ import {
   type SchemaPlan,
   type TableId,
   type TableMeta,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { compareStrings } from '../graph/compare.js';
 import { getBreakableColumns } from '../graph/cycle-breaker.js';
 import { planSchema } from '../graph/planner.js';

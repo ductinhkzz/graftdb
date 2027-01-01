@@ -7,7 +7,7 @@ import {
   type GraftError,
   type Result,
   type TableId,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { quotePgIdentifier } from './pg-quote.js';
 
 export interface CompiledPgFilter {

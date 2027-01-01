@@ -41,9 +41,9 @@
     "bench": "node scripts/benchmark.mjs"
   },
   "dependencies": {
-    "@graftdb/adapters": "workspace:*",
-    "@graftdb/contracts": "workspace:*",
-    "@graftdb/core": "workspace:*"
+    "@ghost-alpha/graftdb-adapters": "workspace:*",
+    "@ghost-alpha/graftdb-contracts": "workspace:*",
+    "@ghost-alpha/graftdb-core": "workspace:*"
   },
   "engines": {
     "node": ">=22.5.0"

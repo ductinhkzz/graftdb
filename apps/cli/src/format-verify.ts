@@ -1,4 +1,4 @@
-import type { VerifyReport } from '@graftdb/contracts';
+import type { VerifyReport } from '@ghost-alpha/graftdb-contracts';
 
 export function formatVerifyReport(report: VerifyReport): string {
   const statusLabel = report.passed ? 'PASS' : 'FAIL';

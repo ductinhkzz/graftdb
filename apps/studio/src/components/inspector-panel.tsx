@@ -23,7 +23,7 @@ import type {
   StudioPreviewResponse,
   TableMeta,
   TargetRule,
-} from '@graftdb/contracts';
+} from '@ghost-alpha/graftdb-contracts';
 import { cn } from 'cn';
 import { NumericInput } from '@/components/numeric-input';
 import { ToneBadge } from '@/components/tone-badge';

@@ -187,13 +187,13 @@ importers:
 
   apps/cli:
     dependencies:
-      '@graftdb/adapters':
+      '@ghost-alpha/graftdb-adapters':
         specifier: workspace:*
         version: link:../../packages/adapters
-      '@graftdb/contracts':
+      '@ghost-alpha/graftdb-contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@graftdb/core':
+      '@ghost-alpha/graftdb-core':
         specifier: workspace:*
         version: link:../../packages/core
 
@@ -202,7 +202,7 @@ importers:
       '@base-ui/react':
         specifier: ^1.10.0
         version: 1.10.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@graftdb/contracts':
+      '@ghost-alpha/graftdb-contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
       '@xyflow/react':
@@ -254,10 +254,10 @@ importers:
 
   packages/adapters:
     dependencies:
-      '@graftdb/contracts':
+      '@ghost-alpha/graftdb-contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@graftdb/core':
+      '@ghost-alpha/graftdb-core':
         specifier: workspace:*
         version: link:../core
       pg:
@@ -285,7 +285,7 @@ importers:
 
   packages/core:
     dependencies:
-      '@graftdb/contracts':
+      '@ghost-alpha/graftdb-contracts':
         specifier: workspace:*
         version: link:../contracts
 
