@@ -6,7 +6,7 @@ import { runPullCommand } from './commands/pull.js';
 import { runStudioCommand } from './commands/studio.js';
 import { runVerifyCommand } from './commands/verify.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 
