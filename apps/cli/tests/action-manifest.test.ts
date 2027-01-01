@@ -13,7 +13,7 @@ describe('reusable GitHub Action manifest (action.yml)', () => {
     expect(content).toContain('digest:');
     expect(content).toContain('passed:');
     expect(content).toContain('out-path:');
-    expect(content).toContain("default: '0.3.0'");
+    expect(content).toContain("default: '0.4.0'");
   });
 
   it('passes all inputs via env: and never interpolates ${{ inputs.* }} inside run:', () => {
