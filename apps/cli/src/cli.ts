@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { runInitCommand } from './commands/init.js';
 import { runInspectCommand, type IoStreams } from './commands/inspect.js';
 import { runPullCommand } from './commands/pull.js';
 import { runStudioCommand } from './commands/studio.js';
@@ -26,10 +27,26 @@ const VERSION = readCliVersion();
 const HELP_TEXT = `graftdb v${VERSION} — Local-first Visual Database Subsetter, PII Anonymizer & Seed Studio
 
 Usage:
+  graftdb init    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb inspect (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb pull    (--db <path|url> | --db-env <ENV_VAR>) [options]
   graftdb verify  --kind <sqlite|postgres|mysql|jsonl|sql> (--target <path> | --target-env <ENV_VAR>) [options]
   graftdb studio  (--db <path|url> | --db-env <ENV_VAR>) [options]
+
+Init Options:
+  --db <path|url>                      SQLite path, PostgreSQL URL, or MySQL URL (read-only)
+  --db-env <ENV_VAR>                   Read DB URL/path from env var
+  --dialect <sqlite|postgres|mysql>    Explicit dialect (auto-detected if omitted)
+  --schema <name>                      PostgreSQL schema or MySQL database (repeatable)
+  --out <path>                         Output YAML path (default: graftdb.yaml)
+  --source-env <ENV_VAR>               sourceEnv reference written to YAML (default: GRAFTDB_SOURCE_URL)
+  --secret-env <ENV_VAR>               secretEnv reference written to YAML (default: GRAFTDB_SECRET)
+  --target <table>[:<limit>]           Target table shorthand (repeatable)
+  --target-limit <1..500000>           Default sample limit per auto-selected target (default: 100)
+  --sample                             Boost PII rule detection with bounded read-only samples
+  --sample-limit <1..50>               Max sampled rows per table (default: 20)
+  --force                              Overwrite existing output file
+  --json                               Emit machine-readable JSON summary
 
 Inspect Options:
   --db <path|url>                      SQLite path, PostgreSQL URL, or MySQL URL (read-only)
@@ -98,6 +115,9 @@ export async function runCli(
   if (command === '-v' || command === '--version') {
     io.stdout(`${VERSION}\n`);
     return 0;
+  }
+  if (command === 'init') {
+    return runInitCommand(rest, signal, io, env);
   }
   if (command === 'inspect') {
     return runInspectCommand(rest, signal, io, env);

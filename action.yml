@@ -1,0 +1,173 @@
+name: 'GraftDB Pull & Verify'
+description: 'Pull deterministic, PII-free database subsets/seeds and verify zero PII leaks in CI using @ghost-alpha/graftdb.'
+author: 'Ghost Alpha'
+
+branding:
+  icon: 'database'
+  color: 'green'
+
+inputs:
+  version:
+    description: 'Published @ghost-alpha/graftdb npm version to execute.'
+    required: false
+    default: '0.2.0'
+  command:
+    description: 'Workflow mode: "pull-and-verify" or "verify".'
+    required: false
+    default: 'pull-and-verify'
+  config:
+    description: 'Path to graftdb.yaml configuration file (required for pull-and-verify).'
+    required: false
+    default: ''
+  db-env:
+    description: 'Environment variable name holding the read-only source database URL/path.'
+    required: false
+    default: 'GRAFTDB_SOURCE_URL'
+  secret-env:
+    description: 'Environment variable name holding the HMAC pseudonymization secret.'
+    required: false
+    default: 'GRAFTDB_SECRET'
+  format:
+    description: 'Output format: sql | jsonl | ts-seed | sqlite.'
+    required: false
+    default: 'jsonl'
+  framework:
+    description: 'Framework for ts-seed: prisma | drizzle | generic.'
+    required: false
+    default: 'generic'
+  out:
+    description: 'Output file or directory path for generated subset / verification target.'
+    required: false
+    default: './graftdb-out'
+  canaries:
+    description: 'Newline-separated list of plaintext PII canary strings that must never appear.'
+    required: false
+    default: ''
+  expected-sha256:
+    description: 'Optional expected SHA-256 hex digest for cross-run determinism verification.'
+    required: false
+    default: ''
+  include-ddl:
+    description: 'Include CREATE TABLE/INDEX DDL in SQLite SQL dumps ("true" or "false").'
+    required: false
+    default: 'false'
+
+outputs:
+  digest:
+    description: 'SHA-256 digest of the verified artifact.'
+    value: ${{ steps.run.outputs.digest }}
+  passed:
+    description: 'Whether all verification checks passed ("true" or "false").'
+    value: ${{ steps.run.outputs.passed }}
+  out-path:
+    description: 'Resolved output path of the subset or verified artifact.'
+    value: ${{ steps.run.outputs.out_path }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run GraftDB CLI
+      id: run
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_DB_ENV: ${{ inputs.db-env }}
+        INPUT_SECRET_ENV: ${{ inputs.secret-env }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FRAMEWORK: ${{ inputs.framework }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_CANARIES: ${{ inputs.canaries }}
+        INPUT_EXPECTED_SHA256: ${{ inputs.expected-sha256 }}
+        INPUT_INCLUDE_DDL: ${{ inputs.include-ddl }}
+      run: |
+        node -e '
+          import { execFileSync } from "node:child_process";
+          import { appendFileSync } from "node:fs";
+          import { resolve } from "node:path";
+
+          const version = (process.env.INPUT_VERSION ?? "0.2.0").trim();
+          const command = (process.env.INPUT_COMMAND ?? "pull-and-verify").trim();
+          const config = (process.env.INPUT_CONFIG ?? "").trim();
+          const dbEnv = (process.env.INPUT_DB_ENV ?? "GRAFTDB_SOURCE_URL").trim();
+          const secretEnv = (process.env.INPUT_SECRET_ENV ?? "GRAFTDB_SECRET").trim();
+          const format = (process.env.INPUT_FORMAT ?? "jsonl").trim();
+          const framework = (process.env.INPUT_FRAMEWORK ?? "generic").trim();
+          const outPath = resolve((process.env.INPUT_OUT ?? "./graftdb-out").trim());
+          const expectedSha = (process.env.INPUT_EXPECTED_SHA256 ?? "").trim();
+          const includeDdl = (process.env.INPUT_INCLUDE_DDL ?? "false").trim() === "true";
+          const canaries = (process.env.INPUT_CANARIES ?? "")
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0);
+
+          if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
+            throw new Error(`Invalid GraftDB version input: ${version}`);
+          }
+          if (command !== "pull-and-verify" && command !== "verify") {
+            throw new Error(`Invalid command input "${command}". Expected "pull-and-verify" or "verify".`);
+          }
+
+          const pkgSpec = `@ghost-alpha/graftdb@${version}`;
+          const verifyKindMap = {
+            "ts-seed": "jsonl",
+            "jsonl": "jsonl",
+            "sql": "sql",
+            "sqlite": "sqlite",
+            "direct-sqlite": "sqlite",
+          };
+          const verifyKind = verifyKindMap[format];
+          if (!verifyKind) {
+            throw new Error(`Unsupported format "${format}" for GitHub Action verification.`);
+          }
+
+          if (command === "pull-and-verify") {
+            if (!config) {
+              throw new Error("Input \"config\" is required when command is \"pull-and-verify\".");
+            }
+            const pullArgs = [
+              "--yes",
+              pkgSpec,
+              "pull",
+              "--db-env", dbEnv,
+              "--secret-env", secretEnv,
+              "--config", config,
+              "--out", outPath,
+              "--format", format,
+              "--framework", framework,
+            ];
+            if (includeDdl) {
+              pullArgs.push("--include-ddl");
+            }
+            execFileSync("npx", pullArgs, { stdio: "inherit" });
+          }
+
+          const verifyArgs = [
+            "--yes",
+            pkgSpec,
+            "verify",
+            "--kind", verifyKind,
+            "--target", outPath,
+            "--json",
+          ];
+          for (const canary of canaries) {
+            verifyArgs.push("--canary", canary);
+          }
+          if (expectedSha) {
+            verifyArgs.push("--expected-sha256", expectedSha);
+          }
+
+          const verifyStdout = execFileSync("npx", verifyArgs, { encoding: "utf8" });
+          const report = JSON.parse(verifyStdout);
+          const githubOutput = process.env.GITHUB_OUTPUT;
+          if (githubOutput) {
+            appendFileSync(githubOutput, `digest=${String(report.digest ?? "")}\n`);
+            appendFileSync(githubOutput, `passed=${String(Boolean(report.passed))}\n`);
+            appendFileSync(githubOutput, `out_path=${outPath}\n`);
+          }
+          if (!report.passed) {
+            console.error(verifyStdout);
+            process.exit(1);
+          }
+        '
