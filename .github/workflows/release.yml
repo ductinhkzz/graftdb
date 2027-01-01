@@ -109,14 +109,17 @@ jobs:
             "$TAR_DIR/ghost-alpha-graftdb-adapters-${RELEASE_VERSION}.tgz" \
             "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz"; do
             test -f "$tgz"
-            tar -tzf "$tgz" | grep -q '^package/README.md$'
-            tar -tzf "$tgz" | grep -q '^package/LICENSE$'
-            if tar -xOzf "$tgz" package/package.json | grep -q '"workspace:'; then
+            entries="$(tar -tzf "$tgz")"
+            grep -qx 'package/README.md' <<<"$entries"
+            grep -qx 'package/LICENSE' <<<"$entries"
+            pkg_json="$(tar -xOzf "$tgz" package/package.json)"
+            if grep -q '"workspace:' <<<"$pkg_json"; then
               echo "ERROR: unresolved workspace: protocol found in $tgz"
               exit 1
             fi
           done
-          tar -tzf "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz" | grep -q '^package/dist/studio-ui/index.html$'
+          cli_entries="$(tar -tzf "$TAR_DIR/ghost-alpha-graftdb-${RELEASE_VERSION}.tgz")"
+          grep -qx 'package/dist/studio-ui/index.html' <<<"$cli_entries"
 
       - name: Smoke-test packed tarballs in isolated consumer
         run: |
@@ -146,9 +149,11 @@ jobs:
             db.close();
           '
 
-          "$BIN" inspect --db ./smoke.sqlite --json | grep -q '"tableCount": 1'
+          inspect_out="$("$BIN" inspect --db ./smoke.sqlite --json)"
+          grep -q '"tableCount": 1' <<<"$inspect_out"
           GRAFTDB_SECRET=ci-release-smoke "$BIN" pull --db ./smoke.sqlite --out ./smoke.sql --format sql --target users:10 --include-ddl >/dev/null
-          "$BIN" verify --kind sql --target ./smoke.sql --canary "real.alice@example.test" --json | grep -q '"passed": true'
+          verify_out="$("$BIN" verify --kind sql --target ./smoke.sql --canary "real.alice@example.test" --json)"
+          grep -q '"passed": true' <<<"$verify_out"
 
       - name: Publish packages to npm (OIDC Trusted Publishing)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
