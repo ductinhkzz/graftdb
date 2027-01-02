@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -26,9 +26,11 @@ import {
   SqliteSourceAdapter,
   createSqliteTableNameResolver,
   loadGraftConfigFile,
+  loadPrismaSchemaMappings,
   nodeHmacSha256,
   parseMysqlDatabaseName,
-  parsePrismaSchema,
+  synthesizeMysqlDdl,
+  synthesizePostgresDdl,
   synthesizeSqliteDdl,
   validateMysqlTargetSafety,
   validatePostgresTargetSafety,
@@ -138,6 +140,9 @@ export async function runPullCommand(
         'env-file': { type: 'string' };
         'no-env-file': { type: 'boolean'; default: false };
         'include-ddl': { type: 'boolean'; default: false };
+        'skip-pkless': { type: 'boolean'; default: false };
+        'on-conflict': { type: 'string' };
+        'disable-triggers': { type: 'boolean'; default: false };
         'no-auto-pii': { type: 'boolean'; default: false };
         'allow-remote-target': { type: 'boolean'; default: false };
         progress: { type: 'boolean'; default: false };
@@ -169,6 +174,9 @@ export async function runPullCommand(
         'env-file': { type: 'string' },
         'no-env-file': { type: 'boolean', default: false },
         'include-ddl': { type: 'boolean', default: false },
+        'skip-pkless': { type: 'boolean', default: false },
+        'on-conflict': { type: 'string' },
+        'disable-triggers': { type: 'boolean', default: false },
         'no-auto-pii': { type: 'boolean', default: false },
         'allow-remote-target': { type: 'boolean', default: false },
         progress: { type: 'boolean', default: false },
@@ -199,6 +207,12 @@ export async function runPullCommand(
     io.stderr(
       `Error: invalid --framework "${parsed.values.framework}". Expected prisma | drizzle | generic.\n`,
     );
+    return 2;
+  }
+
+  const rawOnConflict = parsed.values['on-conflict'];
+  if (rawOnConflict !== undefined && rawOnConflict !== 'error' && rawOnConflict !== 'do-nothing') {
+    io.stderr(`Error: invalid --on-conflict "${rawOnConflict}". Expected error | do-nothing.\n`);
     return 2;
   }
 
@@ -439,6 +453,23 @@ export async function runPullCommand(
         if (alwaysTables.size > 0) {
           overridingSystemValueTables = alwaysTables;
         }
+        if (format === 'sql' && parsed.values['include-ddl']) {
+          const enumRes = await pgSource.readEnumTypes(signal);
+          ddlStatements = synthesizePostgresDdl(schemaRes.value, enumRes.ok ? enumRes.value : []);
+          io.stderr(
+            'Notice: PostgreSQL --include-ddl emits schemas, enums, tables, PKs, UNIQUEs, and FKs (extensions/triggers/RLS omitted — use pg_dump --schema-only for full fidelity).\n',
+          );
+        }
+      }
+    }
+
+    if (mysqlSource !== null && format === 'sql' && parsed.values['include-ddl']) {
+      const schemaRes = await mysqlSource.introspector.introspect(
+        schemas !== undefined ? { includeSchemas: schemas } : {},
+        signal,
+      );
+      if (schemaRes.ok) {
+        ddlStatements = synthesizeMysqlDdl(schemaRes.value);
       }
     }
 
@@ -457,6 +488,7 @@ export async function runPullCommand(
       });
     }
 
+    const effectiveOnConflict = rawOnConflict ?? config.onConflict;
     let sink: ExportSink;
     switch (format) {
       case 'sql':
@@ -466,6 +498,8 @@ export async function runPullCommand(
           ...(ddlStatements !== undefined ? { ddlStatements } : {}),
           ...(serialColumns !== undefined ? { serialColumns } : {}),
           ...(overridingSystemValueTables !== undefined ? { overridingSystemValueTables } : {}),
+          ...(effectiveOnConflict !== undefined ? { onConflict: effectiveOnConflict } : {}),
+          ...(parsed.values['disable-triggers'] ? { disableTriggers: true } : {}),
         });
         break;
       case 'jsonl':
@@ -474,16 +508,20 @@ export async function runPullCommand(
       case 'ts-seed': {
         let prismaMappings: readonly PrismaModelMapping[] | undefined;
         if (framework === 'prisma') {
+          const singleDefault = resolve(process.cwd(), 'prisma/schema.prisma');
+          const dirDefault = resolve(process.cwd(), 'prisma/schema');
           const candidatePath =
             parsed.values['prisma-schema'] !== undefined
               ? resolve(parsed.values['prisma-schema'])
-              : resolve(process.cwd(), 'prisma/schema.prisma');
+              : existsSync(dirDefault)
+                ? dirDefault
+                : singleDefault;
           if (parsed.values['prisma-schema'] !== undefined && !existsSync(candidatePath)) {
-            io.stderr(`Error: Prisma schema file not found: ${parsed.values['prisma-schema']}\n`);
+            io.stderr(`Error: Prisma schema path not found: ${parsed.values['prisma-schema']}\n`);
             return 1;
           }
           if (existsSync(candidatePath)) {
-            prismaMappings = parsePrismaSchema(readFileSync(candidatePath, 'utf8'));
+            prismaMappings = loadPrismaSchemaMappings(candidatePath);
           }
         }
         sink = new SeedScriptSink({
@@ -581,6 +619,7 @@ export async function runPullCommand(
         secretBytes,
         ...(schemas !== undefined ? { includeSchemas: schemas } : {}),
         autoAnonymizeDetected: !parsed.values['no-auto-pii'],
+        ...(parsed.values['skip-pkless'] ? { skipPkless: true } : {}),
       },
       signal,
     );

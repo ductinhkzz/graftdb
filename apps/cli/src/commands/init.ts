@@ -15,6 +15,7 @@ import {
   MysqlSchemaIntrospector,
   PostgresSchemaIntrospector,
   SqliteSchemaIntrospector,
+  loadStaticSchemaFile,
   parseMysqlDatabaseName,
   saveGraftConfigFile,
 } from '@ghost-alpha/graftdb-adapters';
@@ -79,6 +80,7 @@ export async function runInitCommand(
       options: {
         db: { type: 'string' };
         'db-env': { type: 'string' };
+        'schema-file': { type: 'string' };
         dialect: { type: 'string' };
         schema: { type: 'string'; multiple: true };
         out: { type: 'string'; default: 'graftdb.yaml' };
@@ -104,6 +106,7 @@ export async function runInitCommand(
       options: {
         db: { type: 'string' },
         'db-env': { type: 'string' },
+        'schema-file': { type: 'string' },
         dialect: { type: 'string' },
         schema: { type: 'string', multiple: true },
         out: { type: 'string', default: 'graftdb.yaml' },
@@ -131,6 +134,7 @@ export async function runInitCommand(
     noEnvFile: parsed.values['no-env-file'],
   });
 
+  const schemaFileArg = parsed.values['schema-file'];
   let dbTarget = parsed.values.db;
   if (parsed.values['db-env'] !== undefined) {
     const envVal = effectiveEnv[parsed.values['db-env']];
@@ -140,15 +144,30 @@ export async function runInitCommand(
     }
     dbTarget = envVal;
   }
+  if (schemaFileArg === undefined && (dbTarget === undefined || dbTarget.trim().length === 0)) {
+    const fallback = effectiveEnv['GRAFTDB_SOURCE_URL'] ?? effectiveEnv['DATABASE_URL'];
+    if (fallback !== undefined && fallback.trim().length > 0) {
+      dbTarget = fallback;
+    }
+  }
 
-  if (dbTarget === undefined || dbTarget.trim().length === 0) {
+  if (schemaFileArg === undefined && (dbTarget === undefined || dbTarget.trim().length === 0)) {
     io.stderr(
-      'Error: --db <sqlite-file|postgres-url|mysql-url> or --db-env <ENV_VAR> is required.\n',
+      'Error: provide --db <path|url>, --db-env <ENV_VAR>, --schema-file <prisma|sql>, or set GRAFTDB_SOURCE_URL / DATABASE_URL in .env.\n',
     );
     return 2;
   }
 
-  const dialect = parseDialect(parsed.values.dialect, dbTarget);
+  const dialect =
+    schemaFileArg !== undefined
+      ? parsed.values.dialect === 'sqlite' ||
+        parsed.values.dialect === 'postgres' ||
+        parsed.values.dialect === 'mysql'
+        ? parsed.values.dialect
+        : parsed.values.dialect === undefined
+          ? 'postgres'
+          : null
+      : parseDialect(parsed.values.dialect, dbTarget ?? '');
   if (dialect === null) {
     io.stderr(
       `Error: invalid --dialect "${parsed.values.dialect}". Expected sqlite | postgres | mysql.\n`,
@@ -199,21 +218,41 @@ export async function runInitCommand(
   }
 
   let introspector: SchemaIntrospector;
-  if (dialect === 'postgres') {
-    introspector = new PostgresSchemaIntrospector(dbTarget);
+  let resolvedDialect: DialectKind = dialect;
+  if (schemaFileArg !== undefined) {
+    const staticRes = loadStaticSchemaFile(
+      schemaFileArg,
+      parsed.values.dialect !== undefined ? { dialect } : {},
+    );
+    if (!staticRes.ok) {
+      io.stderr(`Error [${staticRes.error.code}]: ${staticRes.error.message}\n`);
+      return 1;
+    }
+    resolvedDialect = staticRes.value.dialect;
+    introspector = {
+      capabilities: staticRes.value.capabilities,
+      introspect: () => Promise.resolve(staticRes),
+      sampleColumnValues: () => Promise.resolve({ ok: true, value: new Map() }),
+      close: () => Promise.resolve(),
+    };
+  } else if (dialect === 'postgres') {
+    introspector = new PostgresSchemaIntrospector(dbTarget ?? '');
   } else if (dialect === 'mysql') {
-    introspector = new MysqlSchemaIntrospector(dbTarget);
+    introspector = new MysqlSchemaIntrospector(dbTarget ?? '');
   } else {
-    const resolvedDb = resolve(dbTarget);
+    const resolvedDb = resolve(dbTarget ?? '');
     if (!existsSync(resolvedDb)) {
-      io.stderr(`Error: SQLite database file not found: ${dbTarget}\n`);
+      io.stderr(`Error: SQLite database file not found: ${dbTarget ?? ''}\n`);
       return 1;
     }
     introspector = new SqliteSchemaIntrospector(resolvedDb);
   }
 
   try {
-    const mysqlDefaultDb = dialect === 'mysql' ? parseMysqlDatabaseName(dbTarget) : null;
+    const mysqlDefaultDb =
+      schemaFileArg === undefined && resolvedDialect === 'mysql'
+        ? parseMysqlDatabaseName(dbTarget ?? '')
+        : null;
     const schemas =
       parsed.values.schema !== undefined && parsed.values.schema.length > 0
         ? parsed.values.schema
@@ -368,11 +407,12 @@ export async function runInitCommand(
     );
     const configRes = parseGraftConfig({
       version: 1,
-      dialect,
+      dialect: resolvedDialect,
       ...(schemas !== undefined && schemas.length > 0 ? { schemas } : {}),
       sourceEnv: parsed.values['source-env'],
       secretEnv: parsed.values['secret-env'],
       onUnbreakableCycle: hasDeferredCycle ? 'defer-constraints' : 'error',
+      ...(preset === 'supabase' ? { onConflict: 'do-nothing' as const } : {}),
       targets: starterTargets,
       ...(virtualForeignKeys.length > 0 ? { virtualForeignKeys } : {}),
       ...(piiRules.length > 0 ? { pii: piiRules } : {}),
@@ -389,12 +429,18 @@ export async function runInitCommand(
       return 1;
     }
 
+    if (preset === undefined && existsSync(resolve(process.cwd(), 'supabase/config.toml'))) {
+      warnings.push(
+        'Detected supabase/config.toml — pass --preset supabase for auth/profiles rules and trigger-safe onConflict: do-nothing seeds.',
+      );
+    }
+
     if (parsed.values.json) {
       io.stdout(
         `${JSON.stringify(
           {
             outputPath: outPath,
-            dialect,
+            dialect: resolvedDialect,
             targetCount: starterTargets.length,
             piiRuleCount: piiRules.length,
             sourceEnv: configRes.value.sourceEnv,
@@ -408,7 +454,7 @@ export async function runInitCommand(
     } else {
       io.stdout(
         [
-          `Generated ${outPath} (${dialect})`,
+          `Generated ${outPath} (${resolvedDialect})`,
           `  Targets:   ${starterTargets.length} (${starterTargets.map((t) => (t.mode === 'sample' ? `${t.table}:${t.limit}` : t.table)).join(', ')})`,
           `  PII rules: ${piiRules.length}`,
           `  Secrets:   env vars only (${configRes.value.sourceEnv}, ${configRes.value.secretEnv})`,

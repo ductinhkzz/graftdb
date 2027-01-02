@@ -8,7 +8,7 @@ GraftDB pulls **small, referentially intact, deterministically anonymized databa
 [![Live Studio Demo](https://img.shields.io/badge/Live%20Demo-GraftDB%20Studio-10b981?logo=githubpages&logoColor=white)](https://ductinhkzz.github.io/graftdb/)
 [![npm version](https://img.shields.io/npm/v/%40ghost-alpha%2Fgraftdb.svg?color=cb3837&logo=npm)](https://www.npmjs.com/package/@ghost-alpha/graftdb)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![Node.js >= 22.5](https://img.shields.io/badge/node-%3E%3D22.5-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js >= 20.11](https://img.shields.io/badge/node-%3E%3D20.11-339933.svg?logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript 7](https://img.shields.io/badge/TypeScript-7.1%20strict-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![Knip: Zero Dead Code](https://img.shields.io/badge/knip-zero%20dead%20code-f59e0b.svg)](./knip.json)
 
@@ -20,18 +20,18 @@ GraftDB pulls **small, referentially intact, deterministically anonymized databa
 
 ## Why Developers Switch to GraftDB
 
-| Capability                                    | Snaplet _(Sunset)_ | Neosync _(Archived)_ | Greenmask _(Go)_ | `pg_anon` _(PG ext)_ | Cloud Branching _(Neon/Supabase)_ |           **GraftDB**           |
-| :-------------------------------------------- | :----------------: | :------------------: | :--------------: | :------------------: | :-------------------------------: | :-----------------------------: |
-| **Maintenance status**                        |     Shut down      |  Read-only archive   |      Active      |        Active        |           Active (SaaS)           |  **Active (MIT, local-first)**  |
-| **Databases**                                 |         PG         |  PG / MySQL / Mongo  | PG (MySQL beta)  |       PG only        |         Vendor-locked PG          |  **PG 17 · MySQL 8+ · SQLite**  |
-| **No superuser / no infra server**            |     Cloud/CLI      | No (Docker/Temporal) |  Yes (1 binary)  |  No (ext/superuser)  |            Cloud only             |   **Yes (1 read-only conn)**    |
-| **FK-intact subsetting + auto cycle break**   |        Yes         |       Partial        |  Yes (PG dump)   |          No          |       Full copy (unmasked)        | **Yes (2-phase NULL → UPDATE)** |
-| **Cross-dialect PG/MySQL → SQLite sandbox**   |         No         |          No          |        No        |          No          |                No                 |   **Yes (`--format sqlite`)**   |
-| **JSON/JSONB nested path masking**            |      Partial       |         Yes          |       Yes        |         Yes          |                No                 |      **Yes (`json_mask`)**      |
-| **Visual DAG + client-side schema import**    |     Web (dead)     |  Web (heavy stack)   |        No        |          No          |           Schema viewer           |  **Yes (Zero-backend Studio)**  |
-| **Auto-wired Prisma / Drizzle seeds**         |      Partial       |          No          |        No        |          No          |                No                 |   **Yes (`--prisma-schema`)**   |
-| **AI agent safe MCP server (verified 0-PII)** |         No         |          No          |        No        |          No          |           Unmasked risk           |     **Yes (`graftdb mcp`)**     |
-| **CI canary + SHA-256 leak gate**             |         No         |       Partial        |     Partial      |          No          |                No                 |   **Yes (`graftdb verify`)**    |
+| Capability                                    | Snaplet _(Sunset)_ | Neosync _(Archived)_ | Greenmask _(Go)_ | `pg_anon` _(PG ext)_ |  Cloud Branching _(Neon/Supabase)_   |           **GraftDB**           |
+| :-------------------------------------------- | :----------------: | :------------------: | :--------------: | :------------------: | :----------------------------------: | :-----------------------------: |
+| **Maintenance status**                        |     Shut down      |  Read-only archive   |      Active      |        Active        |            Active (SaaS)             |  **Active (MIT, local-first)**  |
+| **Databases**                                 |         PG         |  PG / MySQL / Mongo  | PG (MySQL beta)  |       PG only        |           Vendor-locked PG           |  **PG 17 · MySQL 8+ · SQLite**  |
+| **No superuser / no infra server**            |     Cloud/CLI      | No (Docker/Temporal) |  Yes (1 binary)  |  No (ext/superuser)  |              Cloud only              |   **Yes (1 read-only conn)**    |
+| **FK-intact subsetting + auto cycle break**   |        Yes         |       Partial        |  Yes (PG dump)   |          No          | Anonymized branches (PG/Neon-locked) | **Yes (2-phase NULL → UPDATE)** |
+| **Cross-dialect PG/MySQL → SQLite sandbox**   |         No         |          No          |        No        |          No          |                  No                  |   **Yes (`--format sqlite`)**   |
+| **JSON/JSONB nested path masking**            |      Partial       |         Yes          |       Yes        |         Yes          |                  No                  |      **Yes (`json_mask`)**      |
+| **Visual DAG + client-side schema import**    |     Web (dead)     |  Web (heavy stack)   |        No        |          No          |            Schema viewer             |  **Yes (Zero-backend Studio)**  |
+| **Auto-wired Prisma / Drizzle seeds**         |      Partial       |          No          |        No        |          No          |                  No                  |   **Yes (`--prisma-schema`)**   |
+| **AI agent safe MCP server (verified 0-PII)** |         No         |          No          |        No        |          No          |            Unmasked risk             |     **Yes (`graftdb mcp`)**     |
+| **CI canary + SHA-256 leak gate**             |         No         |       Partial        |     Partial      |          No          |                  No                  |   **Yes (`graftdb verify`)**    |
 
 > **Honest note:** If you exclusively run PostgreSQL and want a single Go binary wrapping `pg_dump`/`pg_restore`, [Greenmask](https://github.com/GreenmaskIO/greenmask) is an excellent tool. GraftDB focuses on the **multi-dialect (PG + MySQL 8+ + SQLite), local-first JS/TS & AI-agent workflow**: visual cyclic-FK Studio, zero-glue Prisma/Drizzle seeds, Supabase `auth`+`public` preset, portable PG/MySQL → SQLite sandboxes, and a verified PII-free MCP server.
 
@@ -107,17 +107,36 @@ npx @ghost-alpha/graftdb mcp --demo
 pnpm run demo:ai-sandbox
 ```
 
-### 4. Supabase Preset & Cross-Dialect PG/MySQL → Local SQLite Sandbox
+### 4. Zero-Secret PR PII Drift Gate, Drizzle & Supabase Trigger-Safe Seeds
 
 ```bash
-# Auto-configure public + auth schemas, virtual FK (profiles -> auth.users), JSONB masking, and dev password hash
+# Zero-secret CI PR gate against Prisma schema (single file or multi-file dir) or SQL migrations
+npx @ghost-alpha/graftdb diff --config ./graftdb.yaml --schema-file ./prisma/schema.prisma --format markdown
+
+# Auto-configure public + auth schemas, virtual FK (profiles -> auth.users), JSONB masking, and onConflict: do-nothing
 npx @ghost-alpha/graftdb init --db-env DATABASE_URL --preset supabase --out ./graftdb.yaml
 
-# Export a 2 MB PII-free SQLite sandbox directly from PostgreSQL or MySQL with safe --where filter
-npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format sqlite --out ./sandbox.sqlite --truncate
+# Export a self-contained PostgreSQL or MySQL SQL dump (schemas, enums, tables, PKs, UNIQUEs, FKs)
+npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format sql --include-ddl --on-conflict do-nothing --out ./seed.sql
 
-# Drop-in Prisma seeds auto-reading ./prisma/schema.prisma (@map, @@map, @@id, DateTime)
+# Export a 2 MB PII-free SQLite sandbox directly from PostgreSQL or MySQL with rich --where filters
+npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format sqlite --where "email ILIKE '%@acme.com' AND status NOT IN ('draft')" --skip-pkless --out ./sandbox.sqlite --truncate
+
+# Drop-in Prisma seeds (single or multi-file prisma/schema/) & zero-glue Drizzle seeds
 npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format ts-seed --framework prisma --out ./prisma-seed
+npx @ghost-alpha/graftdb pull --config ./graftdb.yaml --format ts-seed --framework drizzle --out ./drizzle-seed
+# In your seed script: await seedDrizzleClient(db, schema, { skipDuplicates: true });
+```
+
+Use the GitHub Action in zero-secret PR mode:
+
+```yaml
+- name: Gate PR migrations for unmasked PII
+  uses: ductinhkzz/graftdb@v0.4.0
+  with:
+    command: diff
+    config: ./graftdb.yaml
+    schema-file: ./prisma/schema.prisma
 ```
 
 ### 5. Visually Inspect Cycles, Targets & Live PII Rules (`graftdb studio`)
@@ -151,7 +170,7 @@ Full methodology, scaling curves (`50 → 1,000` tables, `10k → 250k` rows), a
 
 ## Quickstart (5 Commands)
 
-Requires **Node.js >= 22.5.0** (contributors running local repo demos can run `pnpm install && pnpm check`).
+Requires **Node.js >= 20.11.0** for PostgreSQL/MySQL and static schema checks (local SQLite engine requires **Node.js >= 22.13.0** for built-in `node:sqlite`). Contributors running local repo demos can run `pnpm install && pnpm check`.
 
 ```bash
 # 0. Generate a starter secret-free graftdb.yaml from SQLite, PostgreSQL, or MySQL

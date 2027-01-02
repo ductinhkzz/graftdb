@@ -13,10 +13,11 @@ import {
   PostgresSchemaIntrospector,
   SqliteSchemaIntrospector,
   loadGraftConfigFile,
+  loadStaticSchemaFile,
   parseMysqlDatabaseName,
 } from '@ghost-alpha/graftdb-adapters';
 import { loadEnvWithDotenv } from '../env-loader.js';
-import { formatDiffReport } from '../format-diff.js';
+import { formatDiffMarkdown, formatDiffReport } from '../format-diff.js';
 import { formatGraftError } from '../format-error.js';
 import type { IoStreams } from './inspect.js';
 
@@ -45,6 +46,7 @@ export async function runDiffCommand(
     typeof parseArgs<{
       options: {
         config: { type: 'string' };
+        'schema-file': { type: 'string' };
         db: { type: 'string' };
         'db-env': { type: 'string' };
         dialect: { type: 'string' };
@@ -53,6 +55,7 @@ export async function runDiffCommand(
         'sample-limit': { type: 'string' };
         'min-confidence': { type: 'string'; default: 'medium' };
         'allow-stale': { type: 'boolean'; default: false };
+        format: { type: 'string'; default: 'text' };
         'env-file': { type: 'string' };
         'no-env-file': { type: 'boolean'; default: false };
         json: { type: 'boolean'; default: false };
@@ -66,6 +69,7 @@ export async function runDiffCommand(
       args: [...args],
       options: {
         config: { type: 'string' },
+        'schema-file': { type: 'string' },
         db: { type: 'string' },
         'db-env': { type: 'string' },
         dialect: { type: 'string' },
@@ -74,6 +78,7 @@ export async function runDiffCommand(
         'sample-limit': { type: 'string' },
         'min-confidence': { type: 'string', default: 'medium' },
         'allow-stale': { type: 'boolean', default: false },
+        format: { type: 'string', default: 'text' },
         'env-file': { type: 'string' },
         'no-env-file': { type: 'boolean', default: false },
         json: { type: 'boolean', default: false },
@@ -98,6 +103,14 @@ export async function runDiffCommand(
     return 2;
   }
 
+  const outputFormat = parsed.values.json ? 'json' : parsed.values.format;
+  if (outputFormat !== 'text' && outputFormat !== 'markdown' && outputFormat !== 'json') {
+    io.stderr(
+      `Error: invalid --format "${parsed.values.format}". Expected text | markdown | json.\n`,
+    );
+    return 2;
+  }
+
   const defaultConfigPath = resolve(process.cwd(), 'graftdb.yaml');
   const configPath =
     parsed.values.config !== undefined
@@ -117,6 +130,41 @@ export async function runDiffCommand(
     return 2;
   }
   const config = loaded.value;
+
+  const schemaFileArg = parsed.values['schema-file'];
+  if (schemaFileArg !== undefined) {
+    const rawDialect = parsed.values.dialect;
+    if (
+      rawDialect !== undefined &&
+      rawDialect !== 'sqlite' &&
+      rawDialect !== 'postgres' &&
+      rawDialect !== 'mysql'
+    ) {
+      io.stderr(`Error: invalid --dialect "${rawDialect}". Expected sqlite | postgres | mysql.\n`);
+      return 2;
+    }
+    const staticRes = loadStaticSchemaFile(schemaFileArg, {
+      dialect: rawDialect ?? config.dialect,
+    });
+    if (!staticRes.ok) {
+      io.stderr(formatGraftError(staticRes.error));
+      return 1;
+    }
+    const detectedPii = classifySchemaPii(staticRes.value);
+    const report = diffSchemaAgainstConfig(staticRes.value, config, {
+      minConfidence,
+      allowStale: parsed.values['allow-stale'],
+      detectedPii,
+    });
+    if (outputFormat === 'json') {
+      io.stdout(`${JSON.stringify(report, null, 2)}\n`);
+    } else if (outputFormat === 'markdown') {
+      io.stdout(formatDiffMarkdown(report));
+    } else {
+      io.stdout(formatDiffReport(report));
+    }
+    return report.passed ? 0 : 1;
+  }
 
   let dbTarget = parsed.values.db;
   if (parsed.values['db-env'] !== undefined) {
@@ -196,7 +244,12 @@ export async function runDiffCommand(
         (chain, table) =>
           chain.then(async () => {
             const candidateCols = table.columns
-              .filter((c) => c.normalizedType === 'string' || c.normalizedType === 'unknown')
+              .filter(
+                (c) =>
+                  c.normalizedType === 'string' ||
+                  c.normalizedType === 'json' ||
+                  c.normalizedType === 'unknown',
+              )
               .map((c) => c.name);
             if (candidateCols.length === 0) return;
             const res = await sampleFn(table.id, candidateCols, sampleLimit, signal);
@@ -213,8 +266,10 @@ export async function runDiffCommand(
       detectedPii,
     });
 
-    if (parsed.values.json) {
+    if (outputFormat === 'json') {
       io.stdout(`${JSON.stringify(report, null, 2)}\n`);
+    } else if (outputFormat === 'markdown') {
+      io.stdout(formatDiffMarkdown(report));
     } else {
       io.stdout(formatDiffReport(report));
     }

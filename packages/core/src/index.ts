@@ -18,3 +18,8 @@ export { executePull } from './subset/subsetter.js';
 export { diffSchemaAgainstConfig } from './diff.js';
 export { inspectSchema } from './inspect.js';
 export { verifyArtifact } from './verify/verifier.js';
+export {
+  detectStaticSchemaFormat,
+  parsePrismaSchemaText,
+  parseSqlSchemaText,
+} from './schema/static-parser.js';

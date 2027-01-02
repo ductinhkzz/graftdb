@@ -12,11 +12,27 @@ inputs:
     required: false
     default: '0.4.0'
   command:
-    description: 'Workflow mode: "pull-and-verify" or "verify".'
+    description: 'Workflow mode: "pull-and-verify", "verify", or "diff".'
     required: false
     default: 'pull-and-verify'
   config:
-    description: 'Path to graftdb.yaml configuration file (required for pull-and-verify).'
+    description: 'Path to graftdb.yaml configuration file (required for pull-and-verify and diff).'
+    required: false
+    default: ''
+  schema-file:
+    description: 'Optional static .prisma/.sql file or directory for zero-secret "diff" mode.'
+    required: false
+    default: ''
+  min-confidence:
+    description: 'Minimum PII confidence for "diff" mode: high | medium | low.'
+    required: false
+    default: 'medium'
+  allow-stale:
+    description: 'Allow stale config entries during "diff" mode ("true" or "false").'
+    required: false
+    default: 'false'
+  on-conflict:
+    description: 'Conflict handling for SQL dumps in pull-and-verify: "" | "error" | "do-nothing".'
     required: false
     default: ''
   db-env:
@@ -48,7 +64,7 @@ inputs:
     required: false
     default: ''
   include-ddl:
-    description: 'Include CREATE TABLE/INDEX DDL in SQLite SQL dumps ("true" or "false").'
+    description: 'Include scoped CREATE TABLE DDL in SQL dumps ("true" or "false").'
     required: false
     default: 'false'
 
@@ -57,11 +73,17 @@ outputs:
     description: 'SHA-256 digest of the verified artifact.'
     value: ${{ steps.run.outputs.digest }}
   passed:
-    description: 'Whether all verification checks passed ("true" or "false").'
+    description: 'Whether all verification or diff checks passed ("true" or "false").'
     value: ${{ steps.run.outputs.passed }}
   out-path:
     description: 'Resolved output path of the subset or verified artifact.'
     value: ${{ steps.run.outputs.out_path }}
+  uncovered-count:
+    description: 'Count of uncovered PII columns reported by "diff" mode.'
+    value: ${{ steps.run.outputs.uncovered_count }}
+  stale-count:
+    description: 'Count of stale config rules/targets reported by "diff" mode.'
+    value: ${{ steps.run.outputs.stale_count }}
 
 runs:
   using: 'composite'
@@ -73,6 +95,10 @@ runs:
         INPUT_VERSION: ${{ inputs.version }}
         INPUT_COMMAND: ${{ inputs.command }}
         INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_SCHEMA_FILE: ${{ inputs.schema-file }}
+        INPUT_MIN_CONFIDENCE: ${{ inputs.min-confidence }}
+        INPUT_ALLOW_STALE: ${{ inputs.allow-stale }}
+        INPUT_ON_CONFLICT: ${{ inputs.on-conflict }}
         INPUT_DB_ENV: ${{ inputs.db-env }}
         INPUT_SECRET_ENV: ${{ inputs.secret-env }}
         INPUT_FORMAT: ${{ inputs.format }}
@@ -92,6 +118,10 @@ runs:
           const version = (process.env.INPUT_VERSION ?? "0.4.0").trim();
           const command = (process.env.INPUT_COMMAND ?? "pull-and-verify").trim();
           const config = (process.env.INPUT_CONFIG ?? "").trim();
+          const schemaFile = (process.env.INPUT_SCHEMA_FILE ?? "").trim();
+          const minConfidence = (process.env.INPUT_MIN_CONFIDENCE ?? "medium").trim();
+          const allowStale = (process.env.INPUT_ALLOW_STALE ?? "false").trim() === "true";
+          const onConflict = (process.env.INPUT_ON_CONFLICT ?? "").trim();
           const dbEnv = (process.env.INPUT_DB_ENV ?? "GRAFTDB_SOURCE_URL").trim();
           const secretEnv = (process.env.INPUT_SECRET_ENV ?? "GRAFTDB_SECRET").trim();
           const format = (process.env.INPUT_FORMAT ?? "jsonl").trim();
@@ -107,15 +137,93 @@ runs:
           if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
             throw new Error(`Invalid GraftDB version input: ${version}`);
           }
-          if (command !== "pull-and-verify" && command !== "verify") {
-            throw new Error(`Invalid command input "${command}". Expected "pull-and-verify" or "verify".`);
+          if (command !== "pull-and-verify" && command !== "verify" && command !== "diff") {
+            throw new Error(`Invalid command input "${command}". Expected "pull-and-verify", "verify", or "diff".`);
+          }
+
+          const writeOutput = (name, rawValue) => {
+            const githubOutput = process.env.GITHUB_OUTPUT;
+            if (!githubOutput) return;
+            const value = String(rawValue);
+            let delimiter = `EOF_${randomBytes(16).toString("hex")}`;
+            while (value.includes(delimiter)) {
+              delimiter = `EOF_${randomBytes(16).toString("hex")}`;
+            }
+            appendFileSync(githubOutput, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
+          };
+
+          const pkgSpec = `@ghost-alpha/graftdb@${version}`;
+
+          if (command === "diff") {
+            if (!config) {
+              throw new Error("Input \"config\" is required when command is \"diff\".");
+            }
+            const diffArgs = [
+              "--yes",
+              pkgSpec,
+              "diff",
+              "--config", config,
+              "--min-confidence", minConfidence,
+              "--json",
+            ];
+            if (schemaFile) {
+              diffArgs.push("--schema-file", schemaFile);
+            } else {
+              diffArgs.push("--db-env", dbEnv);
+            }
+            if (allowStale) {
+              diffArgs.push("--allow-stale");
+            }
+            let diffStdout;
+            let diffExitCode = 0;
+            try {
+              diffStdout = execFileSync("npx", diffArgs, { encoding: "utf8" });
+            } catch (err) {
+              if (err && typeof err === "object" && "stdout" in err && typeof err.stdout === "string" && err.stdout.trim().length > 0) {
+                diffStdout = err.stdout;
+                diffExitCode = typeof err.status === "number" ? err.status : 1;
+              } else {
+                throw err;
+              }
+            }
+            const report = JSON.parse(diffStdout);
+            const uncoveredCount = (report.uncoveredPii ?? []).length;
+            const staleCount = (report.stalePiiRules ?? []).length + (report.staleTargets ?? []).length;
+            writeOutput("passed", Boolean(report.passed));
+            writeOutput("uncovered_count", uncoveredCount);
+            writeOutput("stale_count", staleCount);
+            const stepSummary = process.env.GITHUB_STEP_SUMMARY;
+            if (stepSummary) {
+              const statusEmoji = report.passed ? "✅ PASS" : "❌ FAIL";
+              const lines = [
+                `### GraftDB PII Drift Check — ${statusEmoji}`,
+                "",
+                `- **Dialect:** \`${report.dialect ?? "unknown"}\``,
+                `- **Tables Scanned:** ${report.tableCount ?? 0}`,
+                `- **Uncovered PII:** ${uncoveredCount}`,
+                `- **Stale Entries:** ${staleCount}`,
+                "",
+              ];
+              if (uncoveredCount > 0) {
+                lines.push("| Table.Column | Category | Confidence | Suggested Transformer |");
+                lines.push("| :--- | :--- | :---: | :--- |");
+                for (const f of report.uncoveredPii ?? []) {
+                  lines.push(`| \`${f.table}.${f.column}\` | \`${f.category}\` | ${f.confidence} | \`${f.suggestedTransformer}\` |`);
+                }
+                lines.push("");
+              }
+              appendFileSync(stepSummary, `${lines.join("\n")}\n`);
+            }
+            if (!report.passed || diffExitCode !== 0) {
+              process.exit(1);
+            }
+            process.exit(0);
           }
 
           for (const canary of canaries) {
             console.log(`::add-mask::${canary}`);
           }
 
-          const pkgSpec = `@ghost-alpha/graftdb@${version}`;
           const verifyKindMap = new Map([
             ["ts-seed", "jsonl"],
             ["jsonl", "jsonl"],
@@ -145,6 +253,9 @@ runs:
             ];
             if (includeDdl) {
               pullArgs.push("--include-ddl");
+            }
+            if (onConflict) {
+              pullArgs.push("--on-conflict", onConflict);
             }
             execFileSync("npx", pullArgs, { stdio: "inherit" });
           }
@@ -183,20 +294,9 @@ runs:
             }
             return out;
           };
-          const githubOutput = process.env.GITHUB_OUTPUT;
-          if (githubOutput) {
-            const writeOutput = (name, rawValue) => {
-              const value = String(rawValue);
-              let delimiter = `EOF_${randomBytes(16).toString("hex")}`;
-              while (value.includes(delimiter)) {
-                delimiter = `EOF_${randomBytes(16).toString("hex")}`;
-              }
-              appendFileSync(githubOutput, `${name}<<${delimiter}\n${value}\n${delimiter}\n`);
-            };
-            writeOutput("digest", report.digest ?? "");
-            writeOutput("passed", Boolean(report.passed));
-            writeOutput("out_path", outPath);
-          }
+          writeOutput("digest", report.digest ?? "");
+          writeOutput("passed", Boolean(report.passed));
+          writeOutput("out_path", outPath);
           const stepSummary = process.env.GITHUB_STEP_SUMMARY;
           if (stepSummary) {
             const statusEmoji = report.passed ? "✅ PASS" : "❌ FAIL";
