@@ -70,12 +70,36 @@ export function compileSqliteFilter(
           params.push(scalarToSqliteParam(v));
           return '?';
         });
-        return ok(`${colRes.value} IN (${placeholders.join(', ')})`);
+        const keyword = node.negated ? 'NOT IN' : 'IN';
+        return ok(`${colRes.value} ${keyword} (${placeholders.join(', ')})`);
+      }
+      case 'like': {
+        const colRes = checkColumn(node.column);
+        if (!colRes.ok) return err(colRes.error);
+        params.push(node.pattern);
+        const op = node.negated ? 'NOT LIKE' : 'LIKE';
+        if (node.caseInsensitive) {
+          return ok(`LOWER(${colRes.value}) ${op} LOWER(?)`);
+        }
+        return ok(`${colRes.value} ${op} ?`);
+      }
+      case 'between': {
+        const colRes = checkColumn(node.column);
+        if (!colRes.ok) return err(colRes.error);
+        params.push(scalarToSqliteParam(node.low));
+        params.push(scalarToSqliteParam(node.high));
+        const op = node.negated ? 'NOT BETWEEN' : 'BETWEEN';
+        return ok(`${colRes.value} ${op} ? AND ?`);
       }
       case 'nullCheck': {
         const colRes = checkColumn(node.column);
         if (!colRes.ok) return err(colRes.error);
         return ok(`${colRes.value} IS ${node.isNull ? 'NULL' : 'NOT NULL'}`);
+      }
+      case 'not': {
+        const inner = compileNode(node.predicate);
+        if (!inner.ok) return err(inner.error);
+        return ok(`NOT (${inner.value})`);
       }
       case 'and':
       case 'or': {

@@ -221,6 +221,7 @@ export const GraftConfigSchema = z.object({
   targetEnv: EnvVarNameSchema.optional(),
   secretEnv: EnvVarNameSchema,
   onUnbreakableCycle: z.enum(['error', 'defer-constraints', 'disable-fk-checks']).default('error'),
+  onConflict: z.enum(['error', 'do-nothing']).optional(),
   caps: CapsConfigSchema.optional(),
   targets: z.array(TargetRuleSchema).min(1),
   virtualForeignKeys: z.array(VirtualForeignKeySchema).optional(),

@@ -45,6 +45,27 @@ describe('PostgreSQL helpers & Filter AST compiler', () => {
     );
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.error.code).toBe('FILTER_INVALID');
+
+    const extended = compilePgFilter(
+      {
+        kind: 'and',
+        predicates: [
+          { kind: 'like', column: 'status', pattern: 'fail%', caseInsensitive: true },
+          { kind: 'in', column: 'status', values: ['draft'], negated: true },
+          { kind: 'between', column: 'total', low: 10, high: 99 },
+          { kind: 'not', predicate: { kind: 'nullCheck', column: 'deleted_at', isNull: true } },
+        ],
+      },
+      tableId,
+      allowed,
+    );
+    expect(extended.ok).toBe(true);
+    if (extended.ok) {
+      expect(extended.value.sql).toBe(
+        '("status" ILIKE $1) AND ("status" NOT IN ($2)) AND ("total" BETWEEN $3 AND $4) AND (NOT ("deleted_at" IS NULL))',
+      );
+      expect(extended.value.params).toEqual(['fail%', 'draft', 10, 99]);
+    }
   });
 
   it('redacts passwords and sensitive query params in PostgreSQL connection strings', () => {

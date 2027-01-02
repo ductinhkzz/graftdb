@@ -100,6 +100,14 @@ describe('GraftConfigSchema', () => {
       expect(okExpr.value.kind).toBe('and');
     }
 
+    const extended = parseWhereExpression(
+      "NOT archived = true AND email ILIKE '%@acme.com' AND status NOT IN ('draft', 'spam') AND amount BETWEEN 10 AND 500",
+    );
+    expect(extended.ok).toBe(true);
+    if (extended.ok) {
+      expect(extended.value.kind).toBe('and');
+    }
+
     const sqli = parseWhereExpression('id = 1; DROP TABLE users --');
     expect(sqli.ok).toBe(false);
     const badFn = parseWhereExpression("LOWER(email) = 'a@b.com'");

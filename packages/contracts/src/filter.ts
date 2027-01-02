@@ -15,11 +15,30 @@ export type FilterExpr =
       readonly kind: 'in';
       readonly column: string;
       readonly values: readonly FilterScalar[];
+      readonly negated?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'like';
+      readonly column: string;
+      readonly pattern: string;
+      readonly caseInsensitive: boolean;
+      readonly negated?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'between';
+      readonly column: string;
+      readonly low: FilterScalar;
+      readonly high: FilterScalar;
+      readonly negated?: boolean | undefined;
     }
   | {
       readonly kind: 'nullCheck';
       readonly column: string;
       readonly isNull: boolean;
+    }
+  | {
+      readonly kind: 'not';
+      readonly predicate: FilterExpr;
     }
   | {
       readonly kind: 'and' | 'or';
@@ -44,11 +63,30 @@ export const FilterExprSchema: z.ZodType<FilterExpr> = z.lazy(() =>
       kind: z.literal('in'),
       column: IdentifierSchema,
       values: z.array(FilterScalarSchema).min(1).max(1000),
+      negated: z.boolean().optional(),
+    }),
+    z.object({
+      kind: z.literal('like'),
+      column: IdentifierSchema,
+      pattern: z.string().max(1024),
+      caseInsensitive: z.boolean(),
+      negated: z.boolean().optional(),
+    }),
+    z.object({
+      kind: z.literal('between'),
+      column: IdentifierSchema,
+      low: FilterScalarSchema,
+      high: FilterScalarSchema,
+      negated: z.boolean().optional(),
     }),
     z.object({
       kind: z.literal('nullCheck'),
       column: IdentifierSchema,
       isNull: z.boolean(),
+    }),
+    z.object({
+      kind: z.literal('not'),
+      predicate: FilterExprSchema,
     }),
     z.object({
       kind: z.literal('and'),

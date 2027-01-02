@@ -46,6 +46,6 @@
     "@ghost-alpha/graftdb-core": "workspace:*"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=20.11.0"
   }
 }

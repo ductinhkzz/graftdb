@@ -250,7 +250,7 @@ export function parseWhereExpression(input: string): Result<FilterExpr, ConfigVa
       return whereError(`Unexpected keyword "${column}" where column identifier was expected.`);
     }
 
-    const opTok = peek();
+    let opTok = peek();
     if (isKeyword(opTok, 'IS')) {
       consume();
       let isNull = true;
@@ -262,6 +262,13 @@ export function parseWhereExpression(input: string): Result<FilterExpr, ConfigVa
         return whereError('Expected NULL after IS / IS NOT in filter expression.');
       }
       return ok({ kind: 'nullCheck', column, isNull });
+    }
+
+    let negated = false;
+    if (isKeyword(opTok, 'NOT')) {
+      consume();
+      negated = true;
+      opTok = peek();
     }
 
     if (isKeyword(opTok, 'IN')) {
@@ -283,12 +290,53 @@ export function parseWhereExpression(input: string): Result<FilterExpr, ConfigVa
           return whereError('Expected "," or ")" in IN list.');
         }
       }
-      return ok({ kind: 'in', column, values });
+      return ok({ kind: 'in', column, values, ...(negated ? { negated: true } : {}) });
+    }
+
+    if (isKeyword(opTok, 'LIKE') || isKeyword(opTok, 'ILIKE')) {
+      const caseInsensitive = isKeyword(opTok, 'ILIKE');
+      consume();
+      const patTok = consume();
+      if (patTok.kind !== 'string') {
+        return whereError(`Expected string pattern after ${caseInsensitive ? 'ILIKE' : 'LIKE'}.`);
+      }
+      if (patTok.value.length > 1024) {
+        return whereError('LIKE/ILIKE pattern exceeds maximum length of 1024 characters.');
+      }
+      return ok({
+        kind: 'like',
+        column,
+        pattern: patTok.value,
+        caseInsensitive,
+        ...(negated ? { negated: true } : {}),
+      });
+    }
+
+    if (isKeyword(opTok, 'BETWEEN')) {
+      consume();
+      const lowRes = parseScalar();
+      if (!lowRes.ok) return lowRes;
+      if (!isKeyword(consume(), 'AND')) {
+        return whereError('Expected AND in BETWEEN expression.');
+      }
+      const highRes = parseScalar();
+      if (!highRes.ok) return highRes;
+      return ok({
+        kind: 'between',
+        column,
+        low: lowRes.value,
+        high: highRes.value,
+        ...(negated ? { negated: true } : {}),
+      });
+    }
+
+    if (negated) {
+      return whereError(`Expected IN, LIKE, ILIKE, or BETWEEN after "${column} NOT".`);
     }
 
     if (opTok.kind !== 'op') {
       return whereError(
-        `Expected comparison operator (=, !=, <>, <, <=, >, >=, IN, IS) after "${column}".`,
+        `Expected comparison operator (=, !=, <>, <, <=, >, >=, [NOT] IN, [NOT] LIKE, [NOT] ILIKE, [NOT] BETWEEN, IS) after "${column}".`,
       );
     }
     consume();
@@ -315,13 +363,26 @@ export function parseWhereExpression(input: string): Result<FilterExpr, ConfigVa
     return ok({ kind: 'cmp', column, op, value: scalarRes.value });
   };
 
+  const parseNot = (depth: number): Result<FilterExpr, ConfigValidationError> => {
+    if (depth > MAX_DEPTH) {
+      return whereError(`Filter expression exceeds maximum nesting depth (${MAX_DEPTH}).`);
+    }
+    if (isKeyword(peek(), 'NOT')) {
+      consume();
+      const inner = parseNot(depth + 1);
+      if (!inner.ok) return inner;
+      return ok({ kind: 'not', predicate: inner.value });
+    }
+    return parsePrimary(depth);
+  };
+
   const parseAnd = (depth: number): Result<FilterExpr, ConfigValidationError> => {
-    const first = parsePrimary(depth);
+    const first = parseNot(depth);
     if (!first.ok) return first;
     const predicates: FilterExpr[] = [first.value];
     while (isKeyword(peek(), 'AND')) {
       consume();
-      const next = parsePrimary(depth);
+      const next = parseNot(depth);
       if (!next.ok) return next;
       predicates.push(next.value);
       if (predicates.length > 64) {

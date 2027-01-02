@@ -84,6 +84,26 @@ describe('compileMysqlFilter & formatMysqlLiteral', () => {
     if (!res.ok) return;
     expect(res.value.sql).toBe('(`status` = ?) AND (`amount` IN (?, ?)) AND (`note` IS NOT NULL)');
     expect(res.value.params).toEqual(['paid', 10, 20]);
+
+    const ext = compileMysqlFilter(
+      {
+        kind: 'and',
+        predicates: [
+          { kind: 'like', column: 'note', pattern: '%acme%', caseInsensitive: true },
+          { kind: 'between', column: 'amount', low: 5, high: 50, negated: true },
+          { kind: 'not', predicate: { kind: 'in', column: 'status', values: ['void'] } },
+        ],
+      },
+      tableId,
+      allowed,
+    );
+    expect(ext.ok).toBe(true);
+    if (ext.ok) {
+      expect(ext.value.sql).toBe(
+        '(LOWER(`note`) LIKE LOWER(?)) AND (`amount` NOT BETWEEN ? AND ?) AND (NOT (`status` IN (?)))',
+      );
+      expect(ext.value.params).toEqual(['%acme%', 5, 50, 'void']);
+    }
   });
 
   it('rejects unknown column references (prevents SQLi)', () => {

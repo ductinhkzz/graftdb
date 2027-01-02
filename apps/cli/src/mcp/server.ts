@@ -497,7 +497,7 @@ export async function runMcpServer(
           jsonrpc: '2.0',
           id,
           result: {
-            protocolVersion: '2024-11-05',
+            protocolVersion: '2025-03-26',
             capabilities: { tools: {} },
             serverInfo: { name: 'graftdb', version: options.version },
           },
