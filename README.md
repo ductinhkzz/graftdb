@@ -75,7 +75,7 @@ pnpm run demo:ci-seed
 
 ```yaml
 - name: Generate deterministic seed & verify zero PII leaks
-  uses: ductinhkzz/graftdb@v0.4.0
+  uses: ductinhkzz/graftdb@v0.5.0
   env:
     GRAFTDB_SOURCE_URL: ${{ secrets.STAGING_READONLY_URL }}
     GRAFTDB_SECRET: ${{ secrets.GRAFTDB_SEED_KEY }}
@@ -132,7 +132,7 @@ Use the GitHub Action in zero-secret PR mode:
 
 ```yaml
 - name: Gate PR migrations for unmasked PII
-  uses: ductinhkzz/graftdb@v0.4.0
+  uses: ductinhkzz/graftdb@v0.5.0
   with:
     command: diff
     config: ./graftdb.yaml

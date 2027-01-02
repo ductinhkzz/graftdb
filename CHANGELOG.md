@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-02
+
+### Added
+
+- **Zero-Secret Static Schema PII Drift Gate (`@ghost-alpha/graftdb-core`, `@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`, `action.yml`):**
+  - Promoted pure zero-I/O static schema parser (`detectStaticSchemaFormat`, `parsePrismaSchemaText`, `parseSqlSchemaText`) into `@ghost-alpha/graftdb-core` (fixing `@id` / `@unique` boundary matching and eliminating duplication in Studio).
+  - Added `loadStaticSchemaFile` supporting single `.prisma` files, multi-file `prisma/schema/` directories, `.sql` DDL files, and SQL migrations folders (skipping `meta/`).
+  - Added `--schema-file` and `--format text|markdown|json` to `graftdb diff`, `--schema-file` and `.env` `GRAFTDB_SOURCE_URL` / `DATABASE_URL` fallback to `graftdb init`, and `command: diff` to `action.yml` with `uncovered_count` / `stale_count` outputs and Markdown `$GITHUB_STEP_SUMMARY` tables.
+- **Zero-Glue Drizzle Seeder (`@ghost-alpha/graftdb-adapters`):**
+  - Added `seedDrizzleClient(db, schema, options?)` to generated Drizzle seed scripts using Drizzle's runtime symbols (`drizzle:Name`, `drizzle:Schema`, `drizzle:Columns`) for automatic column mapping, `Date` coercion, `skipDuplicates`, and deferred FK updates.
+- **Scoped PostgreSQL & MySQL `--include-ddl` (`@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`):**
+  - Added `synthesizePostgresDdl` (schemas, custom `ENUM` types, tables, `GENERATED ALWAYS AS IDENTITY`, PKs, UNIQUEs, and post-table FK constraints) and `synthesizeMysqlDdl` so cyclic dumps restore into fresh local Docker databases.
+- **Trigger-Safe SQL Exports & PK-less Handling (`@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-core`, `@ghost-alpha/graftdb-adapters`, `@ghost-alpha/graftdb`):**
+  - Added `onConflict: 'error' | 'do-nothing'` (`--on-conflict`), defaulting to `do-nothing` for `--preset supabase` without requiring superuser `session_replication_role`, plus opt-in `--disable-triggers` and `--skip-pkless`.
+- **Extended Parameterized `--where` Operators (`@ghost-alpha/graftdb-contracts`, `@ghost-alpha/graftdb-adapters`):**
+  - Added `LIKE`, `ILIKE`, `NOT`, `NOT IN`, and `BETWEEN` to `FilterExpr`, `parseWhereExpression`, and all three dialect filter compilers (`pg`, `mysql`, `sqlite`).
+- **Multi-File Prisma Schema Loading & JSONB PII Sampling:**
+  - Added `loadPrismaSchemaMappings` for `prisma/schema/` directories and recursive `json`/`jsonb` PII path sampling in `refinePiiWithSamples` (suggesting `json_mask` in `graftdb diff`).
+  - Enhanced `PostgresSchemaIntrospector` to classify custom `ENUM` types (`typtype = 'e'`) as `'string'`, honor partial/expression single-column unique indexes, and expose `readEnumTypes`.
+
+### Changed
+
+- Lowered `engines.node` to `>=20.11.0` across workspace manifests (local SQLite engine continues to require Node `>=22.13.0` for built-in `node:sqlite`).
+- Updated `graftdb mcp` `protocolVersion` to `2025-03-26`.
+- Corrected the Neon row in `README.md` to reflect native anonymized branches (`Anonymized branches (PG/Neon-locked)`) and bumped default `action.yml` / `README.md` tags to `0.5.0`.
+
 ## [0.4.0] - 2027-01-02
 
 ### Added

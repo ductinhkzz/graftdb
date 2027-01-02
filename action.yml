@@ -10,7 +10,7 @@ inputs:
   version:
     description: 'Published @ghost-alpha/graftdb npm version to execute.'
     required: false
-    default: '0.4.0'
+    default: '0.5.0'
   command:
     description: 'Workflow mode: "pull-and-verify", "verify", or "diff".'
     required: false
@@ -115,7 +115,7 @@ runs:
           import { tmpdir } from "node:os";
           import { join, resolve } from "node:path";
 
-          const version = (process.env.INPUT_VERSION ?? "0.4.0").trim();
+          const version = (process.env.INPUT_VERSION ?? "0.5.0").trim();
           const command = (process.env.INPUT_COMMAND ?? "pull-and-verify").trim();
           const config = (process.env.INPUT_CONFIG ?? "").trim();
           const schemaFile = (process.env.INPUT_SCHEMA_FILE ?? "").trim();
