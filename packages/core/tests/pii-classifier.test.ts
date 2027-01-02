@@ -145,4 +145,26 @@ describe('PII classifier', () => {
     expect(keyMap.has('main.users.ip_version')).toBe(false);
     expect(keyMap.has('main.users.email_status')).toBe(false);
   });
+
+  it('detects nested PII paths inside sampled JSON/JSONB columns', () => {
+    const tableId = makeTableId('public', 'events');
+    const samples = new Map([
+      [
+        asColumnName('payload'),
+        [
+          { json: { actor: { email: 'alice@corp.example', phone: '+1-555-010-2000' } } },
+          '{"meta":{"client_ip":"203.0.113.7"}}',
+        ],
+      ],
+      [asColumnName('flags'), [{ json: { darkMode: true, count: 3 } }]],
+    ]);
+
+    const refined = refinePiiWithSamples([], tableId, samples);
+    const payloadFinding = refined.find((f) => f.column === asColumnName('payload'));
+    expect(payloadFinding?.confidence).toBe('high');
+    expect(payloadFinding?.source).toBe('sample');
+    expect(payloadFinding?.reason).toContain('Nested JSON PII paths detected:');
+    expect(payloadFinding?.reason).toContain('$.actor.email');
+    expect(refined.some((f) => f.column === asColumnName('flags'))).toBe(false);
+  });
 });

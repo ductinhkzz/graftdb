@@ -484,9 +484,111 @@ const SAMPLE_MATCHERS: readonly SampleMatcher[] = [
   { category: 'phone', reason: 'Sampled values match phone number format', test: looksLikePhone },
 ];
 
+const MAX_JSON_SCAN_DEPTH = 4;
+const MAX_JSON_SCAN_NODES = 64;
+
+interface JsonPiiHit {
+  readonly path: string;
+  readonly category: PiiCategory;
+}
+
+const PII_CATEGORY_PRIORITY: Readonly<Record<PiiCategory, number>> = {
+  credit_card: 1,
+  ssn_tax_id: 2,
+  secret_token: 3,
+  email: 4,
+  phone: 5,
+  date_of_birth: 6,
+  full_name: 7,
+  first_name: 8,
+  last_name: 9,
+  ip_address: 10,
+  street_address: 11,
+  postal_code: 12,
+  city: 13,
+};
+
+function scanJsonValueForPii(root: unknown, hitsByPath: Map<string, PiiCategory>): void {
+  let visited = 0;
+
+  const walk = (node: unknown, path: string, depth: number, keyName?: string): void => {
+    if (visited >= MAX_JSON_SCAN_NODES || depth > MAX_JSON_SCAN_DEPTH || node === null) return;
+    visited += 1;
+
+    if (typeof node === 'string') {
+      const trimmed = node.trim();
+      if (trimmed.length === 0) return;
+      for (const matcher of SAMPLE_MATCHERS) {
+        if (matcher.test(trimmed)) {
+          if (!hitsByPath.has(path)) hitsByPath.set(path, matcher.category);
+          return;
+        }
+      }
+      if (keyName !== undefined) {
+        const tokens = tokenizeIdentifier(keyName);
+        if (
+          !BOOLEAN_PREFIX_TOKENS.has(tokens[0] ?? '') &&
+          !BOOLEAN_SUFFIX_TOKENS.has(tokens[tokens.length - 1] ?? '') &&
+          !isNonPiiSuffixGuard(tokens)
+        ) {
+          const normalizedKey = tokens.join('_');
+          for (const rule of HEURISTIC_RULES) {
+            if (rule.confidence === 'low') continue;
+            if (rule.matches(tokens, normalizedKey, ['users'])) {
+              if (!hitsByPath.has(path)) hitsByPath.set(path, rule.category);
+              return;
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    if (Array.isArray(node)) {
+      const arrLimit = Math.min(node.length, 4);
+      for (let i = 0; i < arrLimit; i += 1) {
+        walk(node[i], `${path}[*]`, depth + 1, keyName);
+      }
+      return;
+    }
+
+    if (typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        walk(v, `${path}.${k}`, depth + 1, k);
+      }
+    }
+  };
+
+  walk(root, '$', 0);
+}
+
+function tryParseJsonSample(
+  value: CellValue,
+): { readonly ok: true; readonly data: unknown } | { readonly ok: false } {
+  if (value !== null && typeof value === 'object' && 'json' in value) {
+    return { ok: true, data: value.json };
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        return { ok: true, data: JSON.parse(trimmed) as unknown };
+      } catch {
+        return { ok: false };
+      }
+    }
+  }
+  return { ok: false };
+}
+
 /**
- * Refines heuristic PII findings using bounded non-null string samples per column.
- * Boosts matching heuristics to `high` or surfaces generically named columns (e.g., `contact`).
+ * Refines heuristic PII findings using bounded non-null string and JSON/JSONB samples per column.
+ * Boosts matching heuristics to `high`, detects nested PII inside JSON/JSONB objects,
+ * or surfaces generically named columns (e.g., `contact`, `metadata`).
  */
 export function refinePiiWithSamples(
   existingFindings: readonly PiiFinding[],
@@ -500,15 +602,49 @@ export function refinePiiWithSamples(
 
   for (const [column, values] of samplesByColumn.entries()) {
     const nonEmptyStrings: string[] = [];
+    const jsonHits = new Map<string, PiiCategory>();
+
     for (const v of values) {
+      const jsonSample = tryParseJsonSample(v);
+      if (jsonSample.ok) {
+        scanJsonValueForPii(jsonSample.data, jsonHits);
+        continue;
+      }
       if (typeof v === 'string' && v.trim().length > 0) {
         nonEmptyStrings.push(v.trim());
       }
     }
+
+    const key = makeDomainKey(tableId, column);
+
+    if (jsonHits.size > 0) {
+      const rankedHits: JsonPiiHit[] = [...jsonHits.entries()]
+        .map(([path, category]) => ({ path, category }))
+        .toSorted((a, b) => PII_CATEGORY_PRIORITY[a.category] - PII_CATEGORY_PRIORITY[b.category]);
+      const primary = rankedHits[0];
+      if (primary !== undefined) {
+        const previewPaths = rankedHits
+          .slice(0, 4)
+          .map((h) => h.path)
+          .join(', ');
+        const current = findingsByKey.get(key);
+        if (current === undefined || current.confidence !== 'high') {
+          findingsByKey.set(key, {
+            table: tableId,
+            column,
+            category: primary.category,
+            confidence: 'high',
+            reason: `Nested JSON PII paths detected: ${previewPaths}`,
+            source: 'sample',
+          });
+        }
+      }
+      continue;
+    }
+
     if (nonEmptyStrings.length === 0) continue;
 
     const threshold = Math.max(1, Math.ceil(nonEmptyStrings.length * 0.6));
-    const key = makeDomainKey(tableId, column);
 
     for (const matcher of SAMPLE_MATCHERS) {
       let hits = 0;

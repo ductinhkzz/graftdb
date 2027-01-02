@@ -246,6 +246,8 @@ export interface SqlDumpSinkOptions {
   readonly ddlStatements?: readonly string[];
   readonly serialColumns?: readonly SerialColumnRef[];
   readonly overridingSystemValueTables?: ReadonlySet<TableId>;
+  readonly onConflict?: 'error' | 'do-nothing';
+  readonly disableTriggers?: boolean;
 }
 
 /**
@@ -280,11 +282,16 @@ export class SqlDumpSink implements ExportSink {
       flags: 'wx',
     });
     this.stream = stream;
-    this.beginOptions = beginOptions;
+    const effectiveBeginOptions: SinkBeginOptions = {
+      hasDeferrableCycles: beginOptions?.hasDeferrableCycles ?? false,
+      disableFkChecks:
+        (beginOptions?.disableFkChecks ?? false) || this.options.disableTriggers === true,
+    };
+    this.beginOptions = effectiveBeginOptions;
     // Omit single-DB qualifier in MySQL dumps so they replay cleanly into any target database.
     this.qualifySchema = hasMultipleMysqlSchemas(insertionOrder);
 
-    const lines: string[] = [...this.formatter.preamble(beginOptions)];
+    const lines: string[] = [...this.formatter.preamble(effectiveBeginOptions)];
     if (this.options.ddlStatements !== undefined && this.options.ddlStatements.length > 0) {
       lines.push('-- Schema DDL');
       for (const stmt of this.options.ddlStatements) {
@@ -319,13 +326,18 @@ export class SqlDumpSink implements ExportSink {
       (this.options.overridingSystemValueTables?.has(table) ?? false)
         ? ' OVERRIDING SYSTEM VALUE'
         : '';
+    const isDoNothing = this.options.onConflict === 'do-nothing';
+    const insertKeyword =
+      isDoNothing && this.options.dialect === 'mysql' ? 'INSERT IGNORE INTO' : 'INSERT INTO';
+    const conflictSuffix =
+      isDoNothing && this.options.dialect !== 'mysql' ? ' ON CONFLICT DO NOTHING' : '';
     const chunks: string[] = [];
     let buffer = '';
     for (const row of rows) {
       const valuesSql = columns
         .map((col) => this.formatter.formatLiteral(row[col] ?? null))
         .join(', ');
-      buffer += `INSERT INTO ${quotedTable} (${quotedCols})${overrideClause} VALUES (${valuesSql});\n`;
+      buffer += `${insertKeyword} ${quotedTable} (${quotedCols})${overrideClause} VALUES (${valuesSql})${conflictSuffix};\n`;
       if (buffer.length >= 262_144) {
         chunks.push(buffer);
         buffer = '';

@@ -444,6 +444,171 @@ export async function seedDrizzleTables(
     });
   }
 }
+
+interface DrizzleColumnMeta {
+  readonly name?: unknown;
+  readonly dataType?: unknown;
+  readonly columnType?: unknown;
+}
+
+interface DrizzleTableMeta {
+  readonly table: unknown;
+  readonly colToProp: ReadonlyMap<string, string>;
+  readonly colMetaByProp: ReadonlyMap<string, unknown>;
+  readonly dateCols: ReadonlySet<string>;
+}
+
+interface DrizzleSqlHelpers {
+  readonly eq: (col: unknown, val: unknown) => unknown;
+  readonly and: (...conditions: readonly unknown[]) => unknown;
+}
+
+export interface DrizzleClientLike {
+  insert(table: unknown): {
+    values(rows: readonly Record<string, unknown>[]): {
+      onConflictDoNothing?: () => Promise<unknown>;
+    } & PromiseLike<unknown>;
+  };
+  update(table: unknown): {
+    set(values: Record<string, unknown>): {
+      where(condition: unknown): PromiseLike<unknown>;
+    };
+  };
+}
+
+const DRIZZLE_NAME_SYM = Symbol.for('drizzle:Name');
+const DRIZZLE_SCHEMA_SYM = Symbol.for('drizzle:Schema');
+const DRIZZLE_COLUMNS_SYM = Symbol.for('drizzle:Columns');
+
+function indexDrizzleSchema(schema: Readonly<Record<string, unknown>>): Map<string, DrizzleTableMeta> {
+  const byName = new Map<string, DrizzleTableMeta>();
+  for (const candidate of Object.values(schema)) {
+    if (typeof candidate !== 'object' || candidate === null) continue;
+    const tblRec = candidate as Record<PropertyKey, unknown>;
+    const tableName = tblRec[DRIZZLE_NAME_SYM];
+    const columnsObj = tblRec[DRIZZLE_COLUMNS_SYM];
+    if (typeof tableName !== 'string' || typeof columnsObj !== 'object' || columnsObj === null) {
+      continue;
+    }
+    const schemaName = typeof tblRec[DRIZZLE_SCHEMA_SYM] === 'string' ? tblRec[DRIZZLE_SCHEMA_SYM] : undefined;
+    const colToProp = new Map<string, string>();
+    const colMetaByProp = new Map<string, unknown>();
+    const dateCols = new Set<string>();
+    for (const [propKey, colVal] of Object.entries(columnsObj as Record<string, unknown>)) {
+      if (typeof colVal !== 'object' || colVal === null) continue;
+      const col = colVal as DrizzleColumnMeta;
+      const sqlColName = typeof col.name === 'string' ? col.name : propKey;
+      colToProp.set(sqlColName, propKey);
+      colMetaByProp.set(propKey, colVal);
+      const colType = typeof col.columnType === 'string' ? col.columnType.toLowerCase() : '';
+      if (col.dataType === 'date' || colType.includes('timestamp') || colType.includes('date')) {
+        dateCols.add(sqlColName);
+        dateCols.add(propKey);
+      }
+    }
+    const meta: DrizzleTableMeta = { table: candidate, colToProp, colMetaByProp, dateCols };
+    byName.set(tableName, meta);
+    if (schemaName !== undefined && schemaName.length > 0) {
+      byName.set(\`\${schemaName}.\${tableName}\`, meta);
+    }
+  }
+  return byName;
+}
+
+function findDrizzleTableMeta(
+  byName: ReadonlyMap<string, DrizzleTableMeta>,
+  tableId: string,
+): DrizzleTableMeta | undefined {
+  const direct = byName.get(tableId);
+  if (direct !== undefined) return direct;
+  const dotIdx = tableId.indexOf('.');
+  return dotIdx > 0 ? byName.get(tableId.slice(dotIdx + 1)) : undefined;
+}
+
+function mapRowForDrizzleMeta(
+  row: Readonly<Record<string, unknown>>,
+  meta: DrizzleTableMeta,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [col, value] of Object.entries(row)) {
+    const propKey = meta.colToProp.get(col) ?? col;
+    if (FORBIDDEN_KEYS.has(propKey)) continue;
+    if (typeof value === 'string' && (meta.dateCols.has(col) || meta.dateCols.has(propKey))) {
+      const ts = Date.parse(value);
+      out[propKey] = Number.isFinite(ts) ? new Date(ts) : value;
+    } else {
+      out[propKey] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Zero-glue Drizzle seeder: pass your Drizzle \`db\` instance and imported \`* as schema\` module directly.
+ * Uses Drizzle's runtime symbols (\`drizzle:Name\`, \`drizzle:Schema\`, \`drizzle:Columns\`) to map
+ * SQL columns to JS properties and auto-coerce Date/Timestamp values.
+ */
+export async function seedDrizzleClient(
+  db: DrizzleClientLike,
+  schema: Readonly<Record<string, unknown>>,
+  options: {
+    readonly batchSize?: number;
+    readonly skipDuplicates?: boolean;
+    readonly sqlHelpers?: DrizzleSqlHelpers;
+  } = {},
+): Promise<void> {
+  const batchSize = options.batchSize ?? 500;
+  const manifest = await loadManifest();
+  const byName = indexDrizzleSchema(schema);
+
+  for (const tableId of manifest.insertionOrder) {
+    const file = manifest.tableFiles[tableId];
+    const meta = findDrizzleTableMeta(byName, tableId);
+    if (file === undefined || meta === undefined) continue;
+    for await (const batch of streamTableRows(file, batchSize)) {
+      const mapped = batch.map((row) => mapRowForDrizzleMeta(row, meta));
+      const query = db.insert(meta.table).values(mapped);
+      if (options.skipDuplicates === true && typeof query.onConflictDoNothing === 'function') {
+        await query.onConflictDoNothing();
+      } else {
+        await query;
+      }
+    }
+  }
+
+  if (manifest.deferredUpdateCount === 0) return;
+
+  let helpers = options.sqlHelpers;
+  if (helpers === undefined) {
+    const orm = (await import('drizzle-orm')) as unknown as Partial<DrizzleSqlHelpers>;
+    if (typeof orm.eq !== 'function' || typeof orm.and !== 'function') {
+      throw new Error('Could not resolve eq/and helpers from "drizzle-orm". Pass options.sqlHelpers explicitly.');
+    }
+    helpers = { eq: orm.eq, and: orm.and };
+  }
+
+  for await (const upd of streamDeferredUpdates()) {
+    const meta = findDrizzleTableMeta(byName, upd.table);
+    if (meta === undefined) continue;
+    const predicates = upd.pkColumns.map((col, idx) => {
+      const propKey = meta.colToProp.get(col) ?? col;
+      const colRef = meta.colMetaByProp.get(propKey);
+      const rawVal = upd.pkValues[idx];
+      const val =
+        typeof rawVal === 'string' && (meta.dateCols.has(col) || meta.dateCols.has(propKey))
+          ? Number.isFinite(Date.parse(rawVal))
+            ? new Date(Date.parse(rawVal))
+            : rawVal
+          : rawVal;
+      return helpers.eq(colRef, val);
+    });
+    const whereExpr = predicates.length === 1 ? predicates[0] : helpers.and(...predicates);
+    await db
+      .update(meta.table)
+      .set(mapRowForDrizzleMeta(upd.fkUpdates, meta))
+      .where(whereExpr);
+  }
+}
 `;
   }
 

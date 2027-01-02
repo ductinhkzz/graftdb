@@ -58,7 +58,14 @@ function readStringArray(map: ReadonlyMap<string, unknown>, key: string): string
   return out;
 }
 
-function normalizePgType(rawType: string): NormalizedColumnType {
+export interface PgEnumTypeMeta {
+  readonly schema: string;
+  readonly name: string;
+  readonly labels: readonly string[];
+}
+
+function normalizePgType(rawType: string, typeKind = ''): NormalizedColumnType {
+  if (typeKind === 'e') return 'string';
   const lower = rawType.toLowerCase();
   if (lower === 'boolean' || lower === 'bool') return 'boolean';
   if (lower === 'uuid') return 'uuid';
@@ -125,6 +132,14 @@ export function pgValueToCell(raw: unknown, isJsonColumn: boolean): CellValue {
   if (Buffer.isBuffer(raw)) return new Uint8Array(raw);
   if (raw instanceof Uint8Array) return raw;
   return { json: raw };
+}
+
+function extractSimpleExpressionColumn(indexDef: string): string | null {
+  const match =
+    /\(\s*(?:lower|upper|btrim|trim)\s*\(\s*\(*"?([A-Za-z_][A-Za-z0-9_]*)"?(?:::[A-Za-z0-9_." ]+)?\)*\s*\)\s*\)/i.exec(
+      indexDef,
+    );
+  return match?.[1] ?? null;
 }
 
 function formatError(error: unknown, connectionUrl: string): string {
@@ -207,6 +222,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              a.attname AS column_name,
              a.attnum AS attnum,
              pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
+             t.typtype::text AS type_kind,
              a.attnotnull AS not_null,
              a.attgenerated AS attgenerated,
              a.attidentity AS attidentity,
@@ -214,6 +230,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
            FROM pg_catalog.pg_attribute a
            JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
            LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
            WHERE c.relkind IN ('r', 'p')
              AND NOT c.relispartition
@@ -231,6 +248,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
              ix.indisprimary AS is_primary,
              ix.indisunique AS is_unique,
              ix.indpred IS NOT NULL AS is_partial,
+             pg_catalog.pg_get_indexdef(ix.indexrelid) AS index_def,
              ARRAY(
                SELECT COALESCE(a.attname::text, '__expr__')
                FROM unnest(ix.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord)
@@ -321,9 +339,20 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         const id = makeTableId(schema, tableName);
         const isPrimary = readBool(m, 'is_primary');
         const isPartial = readBool(m, 'is_partial');
+        const indexDef = readStr(m, 'index_def') ?? '';
         const colNames = readStringArray(m, 'column_names');
 
-        if (colNames.length === 0 || colNames.includes('__expr__')) continue;
+        if (colNames.length === 0) continue;
+
+        if (colNames.includes('__expr__')) {
+          if (!isPrimary && colNames.length === 1) {
+            const exprCol = extractSimpleExpressionColumn(indexDef);
+            if (exprCol !== null) {
+              singleUniqueByTable.get(id)?.add(asColumnName(exprCol));
+            }
+          }
+          continue;
+        }
 
         if (isPrimary) {
           const pkMap = pkOrdinalByTable.get(id);
@@ -333,12 +362,13 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
           continue;
         }
 
-        if (isPartial) continue;
         const typedCols = colNames.map(asColumnName);
-        uniquesByTable.get(id)?.push({ name: indexName, columns: typedCols });
         if (typedCols.length === 1 && typedCols[0] !== undefined) {
+          // Partial single-column unique indexes (e.g. WHERE deleted_at IS NULL) still constrain pseudonym uniqueness.
           singleUniqueByTable.get(id)?.add(typedCols[0]);
         }
+        if (isPartial) continue;
+        uniquesByTable.get(id)?.push({ name: indexName, columns: typedCols });
       }
 
       const nextKnownColumns = new Map<TableId, Map<ColumnName, NormalizedColumnType>>();
@@ -348,6 +378,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         const tableName = readStr(m, 'table_name');
         const colNameStr = readStr(m, 'column_name');
         const rawType = readStr(m, 'formatted_type') ?? '';
+        const typeKind = readStr(m, 'type_kind') ?? '';
         if (schema === null || tableName === null || colNameStr === null) continue;
         const id = makeTableId(schema, tableName);
         const colName = asColumnName(colNameStr);
@@ -356,7 +387,7 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
         const nullable = !readBool(m, 'not_null') && !isPrimaryKey;
         const generatedFlag = readStr(m, 'attgenerated') ?? '';
         const identityFlag = readStr(m, 'attidentity') ?? '';
-        const normalizedType = normalizePgType(rawType);
+        const normalizedType = normalizePgType(rawType, typeKind);
 
         nullableByTable.get(id)?.set(colName, nullable);
         columnsByTable.get(id)?.push({
@@ -493,6 +524,50 @@ export class PostgresSchemaIntrospector implements SchemaIntrospector {
       return err({
         code: 'INTROSPECTION',
         message: `Failed to sample table "${table}": ${formatError(error, this.connectionUrl)}`,
+      });
+    }
+  }
+
+  async readEnumTypes(
+    schemas: readonly string[],
+    signal: AbortSignalLike,
+  ): Promise<Result<readonly PgEnumTypeMeta[], GraftError>> {
+    if (signal.aborted) {
+      return err({ code: 'CANCELLED', message: 'Cancelled reading PostgreSQL enum types' });
+    }
+    const targetSchemas = schemas.length > 0 ? [...schemas] : [...this.defaultSchemas];
+    try {
+      const res = await this.runReadOnlyTx((client) =>
+        client.query(
+          `SELECT n.nspname AS schema_name, t.typname AS enum_name, e.enumlabel AS enum_label
+           FROM pg_catalog.pg_type t
+           JOIN pg_catalog.pg_enum e ON e.enumtypid = t.oid
+           JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+           WHERE n.nspname = ANY($1::text[])
+           ORDER BY n.nspname, t.typname, e.enumsortorder`,
+          [targetSchemas],
+        ),
+      );
+      const grouped = new Map<string, { schema: string; name: string; labels: string[] }>();
+      for (const raw of res.rows) {
+        const m = asRecord(raw);
+        const schema = readStr(m, 'schema_name');
+        const name = readStr(m, 'enum_name');
+        const label = readStr(m, 'enum_label');
+        if (schema === null || name === null || label === null) continue;
+        const key = `${schema}.${name}`;
+        let entry = grouped.get(key);
+        if (entry === undefined) {
+          entry = { schema, name, labels: [] };
+          grouped.set(key, entry);
+        }
+        entry.labels.push(label);
+      }
+      return ok([...grouped.values()]);
+    } catch (error) {
+      return err({
+        code: 'INTROSPECTION',
+        message: `Failed to read PostgreSQL enum types: ${formatError(error, this.connectionUrl)}`,
       });
     }
   }

@@ -136,7 +136,9 @@ export async function inspectSchema(
         if (
           !col.isGenerated &&
           !col.isPrimaryKey &&
-          (col.normalizedType === 'string' || col.normalizedType === 'unknown')
+          (col.normalizedType === 'string' ||
+            col.normalizedType === 'json' ||
+            col.normalizedType === 'unknown')
         ) {
           candidateCols.push(col.name);
         }

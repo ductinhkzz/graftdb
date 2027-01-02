@@ -106,12 +106,15 @@ export function diffSchemaAgainstConfig(
   for (const finding of findings) {
     if (CONFIDENCE_RANK[finding.confidence] < minRank) continue;
     if (coveredColumns.has(`${finding.table}.${finding.column}`)) continue;
+    const colMeta = tablesById.get(finding.table)?.columns.find((c) => c.name === finding.column);
+    const suggestedTransformer =
+      colMeta?.normalizedType === 'json' ? 'json_mask' : CATEGORY_TO_TRANSFORMER[finding.category];
     uncoveredPii.push({
       table: finding.table,
       column: finding.column,
       category: finding.category,
       confidence: finding.confidence,
-      suggestedTransformer: CATEGORY_TO_TRANSFORMER[finding.category],
+      suggestedTransformer,
       reason: finding.reason,
     });
   }

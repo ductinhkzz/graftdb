@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
 export interface PrismaModelMapping {
   readonly modelName: string;
   readonly delegateName: string;
@@ -121,4 +124,36 @@ export function parsePrismaSchema(content: string): readonly PrismaModelMapping[
   }
 
   return mappings;
+}
+
+function collectPrismaFiles(dirPath: string): string[] {
+  const files: string[] = [];
+  const entries = readdirSync(dirPath, { withFileTypes: true }).toSorted((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+  );
+  for (const entry of entries) {
+    const full = join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectPrismaFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith('.prisma')) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+/**
+ * Loads Prisma model mappings from either a single `schema.prisma` file or a
+ * multi-file `prisma/schema/` directory in deterministic sorted order.
+ */
+export function loadPrismaSchemaMappings(fileOrDirPath: string): readonly PrismaModelMapping[] {
+  const abs = resolve(fileOrDirPath);
+  const st = statSync(abs);
+  if (st.isDirectory()) {
+    const files = collectPrismaFiles(abs);
+    if (files.length === 0) return [];
+    const combined = files.map((file) => readFileSync(file, 'utf8')).join('\n\n');
+    return parsePrismaSchema(combined);
+  }
+  return parsePrismaSchema(readFileSync(abs, 'utf8'));
 }

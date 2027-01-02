@@ -24,7 +24,12 @@ import {
   type SourceDialectAdapter,
 } from '@ghost-alpha/graftdb-core';
 import { compilePgFilter } from './pg-filter-compiler.js';
-import { PG_CAPABILITIES, PostgresSchemaIntrospector, pgValueToCell } from './pg-introspector.js';
+import {
+  PG_CAPABILITIES,
+  PostgresSchemaIntrospector,
+  pgValueToCell,
+  type PgEnumTypeMeta,
+} from './pg-introspector.js';
 import { quotePgIdentifier, quotePgTable, redactPgUrl } from './pg-quote.js';
 import { PG_DETERMINISTIC_TYPES } from './pg-types.js';
 
@@ -551,6 +556,13 @@ export class PostgresSourceAdapter implements SourceDialectAdapter {
         }
       }
     }
+  }
+
+  /** Discovers custom PostgreSQL enum types in deterministic order for DDL synthesis. */
+  async readEnumTypes(
+    signal: AbortSignalLike,
+  ): Promise<Result<readonly PgEnumTypeMeta[], GraftError>> {
+    return this.introspector.readEnumTypes(this.includeSchemas, signal);
   }
 
   async close(): Promise<void> {

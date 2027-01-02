@@ -47,6 +47,7 @@ export interface ExecutePullOptions {
   readonly includeSchemas?: readonly string[];
   readonly batchSize?: number;
   readonly autoAnonymizeDetected?: boolean;
+  readonly skipPkless?: boolean;
   readonly nowMs?: () => number;
 }
 
@@ -694,6 +695,9 @@ export async function executePull(
         : (schema.tables[0]?.schema ?? 'public');
 
   // Ensure every table in the schema that will participate has a primary key.
+  const skipPkless = options.skipPkless === true;
+  const pullWarnings: string[] = [];
+  const activeTargets = [];
   for (const target of options.config.targets) {
     const resolved = resolveTableId(target.table, graph.tablesById, defaultSchema);
     if (resolved === undefined) {
@@ -705,12 +709,26 @@ export async function executePull(
     }
     const meta = graph.tablesById.get(resolved);
     if (meta === undefined || meta.primaryKey.length === 0) {
+      if (skipPkless) {
+        pullWarnings.push(
+          `Skipped target table "${resolved}" because it has no primary key (--skip-pkless).`,
+        );
+        continue;
+      }
       return err({
         code: 'MISSING_PRIMARY_KEY',
         message: `Table "${resolved}" has no primary key and cannot participate in deterministic subsetting.`,
         table: resolved,
       });
     }
+    activeTargets.push(target);
+  }
+  if (activeTargets.length === 0) {
+    return err({
+      code: 'CONFIG_VALIDATION',
+      message: 'No eligible target tables with primary keys remain after applying --skip-pkless.',
+      issues: [{ path: 'targets', message: 'No targets with primary keys remain' }],
+    });
   }
 
   const detectedFindings = classifySchemaPii(schema);
@@ -739,7 +757,6 @@ export async function executePull(
 
   const nullifyEdgeIds = new Set<EdgeId>();
   const childLimitByEdgeId = new Map<EdgeId, number>();
-  const pullWarnings: string[] = [];
   for (const override of options.config.edges ?? []) {
     const matchedEdge = edgesById.get(asEdgeId(override.edgeId));
     if (matchedEdge === undefined) {
@@ -784,7 +801,7 @@ export async function executePull(
 
   try {
     // Stage 1A: Seed discovery
-    const seedRes = await runSequential(options.config.targets, async (target) => {
+    const seedRes = await runSequential(activeTargets, async (target) => {
       const tableId = resolveTableId(target.table, graph.tablesById, defaultSchema);
       if (tableId === undefined) {
         return err({
@@ -829,15 +846,26 @@ export async function executePull(
     state.seenAltKeysByEdge.clear();
 
     // Ensure every selected table has a primary key (in case upward closure reached a PK-less parent).
+    const keylessTables: TableId[] = [];
     for (const tableId of state.selectedKeysByTable.keys()) {
       const meta = graph.tablesById.get(tableId);
       if (meta === undefined || meta.primaryKey.length === 0) {
+        if (skipPkless) {
+          keylessTables.push(tableId);
+          continue;
+        }
         return err({
           code: 'MISSING_PRIMARY_KEY',
           message: `Referenced table "${tableId}" has no primary key.`,
           table: tableId,
         });
       }
+    }
+    for (const tableId of keylessTables) {
+      state.selectedKeysByTable.delete(tableId);
+      state.warnings.push(
+        `Skipped referenced table "${tableId}" because it has no primary key (--skip-pkless).`,
+      );
     }
 
     // Stage 2: Canonical topo-ordered streaming export
